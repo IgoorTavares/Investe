@@ -1,0 +1,72 @@
+/* Tema Clean Investe10 — Responsivo Mobile & Desktop */
+:root {
+  --bg-page: #f5f6f8;
+  --bg-card: #ffffff;
+  --dark-primary: #23262b;
+  --gold-accent: #c29b61;
+}
+
+body {
+  background-color: var(--bg-page);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+body.privacy-mode .sensitive-value {
+  filter: blur(6px);
+  user-select: none;
+  pointer-events: none;
+  transition: filter 0.2s ease;
+}
+
+/* Toggle Switch estilo Imagem 3 (pill escuro #23262b) */
+.inv-switch {
+  position: relative;
+  display: inline-block;
+  width: 52px;
+  height: 28px;
+}
+.inv-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+}
+.inv-slider {
+  position: absolute;
+  cursor: pointer;
+  inset: 0;
+  background-color: #ffffff;
+  border: 2px solid #23262b;
+  border-radius: 999px;
+  transition: 0.2s;
+}
+.inv-slider:before {
+  position: absolute;
+  content: "";
+  height: 20px;
+  width: 20px;
+  left: 2px;
+  bottom: 2px;
+  background-color: #23262b;
+  border-radius: 50%;
+  transition: 0.2s;
+}
+.inv-switch input:checked + .inv-slider {
+  background-color: #23262b;
+}
+.inv-switch input:checked + .inv-slider:before {
+  background-color: #ffffff;
+  transform: translateX(24px);
+}
+
+.spin-loading {
+  animation: spin 0.9s linear infinite;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}

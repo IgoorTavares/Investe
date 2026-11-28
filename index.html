@@ -1,0 +1,990 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#f5f6f8" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Investe10" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
+  <title>Investe10 — Carteiras, Insights & Notícias</title>
+
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            inv: {
+              bg: '#f5f6f8',
+              card: '#ffffff',
+              dark: '#23262b',
+              gold: '#c29b61',
+              green: '#10b981',
+              border: '#e5e7eb',
+              text: '#1f2937',
+              muted: '#6b7280'
+            }
+          },
+          fontFamily: {
+            sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif']
+          }
+        }
+      }
+    }
+  </script>
+
+  <!-- Fonts & Icons -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body class="bg-inv-bg text-inv-text font-sans antialiased">
+
+  <!-- =================================================================== -->
+  <!-- TELA 0: SPLASH / VERIFICANDO SESSÃO                                 -->
+  <!-- =================================================================== -->
+  <div id="screen-loading" class="min-h-screen flex flex-col items-center justify-center p-6 bg-[#23262b]">
+    <div class="flex items-center gap-1.5 text-3xl font-extrabold tracking-tight text-white">
+      <span>Investe</span>
+      <span class="text-[#c29b61] flex items-center">10 <i data-lucide="trending-up" class="w-6 h-6 ml-0.5"></i></span>
+    </div>
+    <p class="text-xs text-slate-400 mt-3">Carregando seu ambiente...</p>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- TELA 1: LOGIN ESCURO (IMAGEM 4 — SOMENTE ENTRAR COM GOOGLE)         -->
+  <!-- =================================================================== -->
+  <div id="screen-login" class="hidden min-h-screen bg-[#23262b] text-white flex flex-col justify-center items-center px-6 py-12 relative overflow-hidden">
+    <!-- Linhas sutis decorativas ao fundo (estilo Imagem 4) -->
+    <div class="absolute inset-0 opacity-10 pointer-events-none" style="background-image: radial-gradient(circle at 20% 20%, #c29b61 0%, transparent 45%), radial-gradient(circle at 80% 80%, #ffffff 0%, transparent 40%);"></div>
+
+    <div class="relative z-10 w-full max-w-md mx-auto flex flex-col items-center text-center space-y-8">
+      <!-- Logo Investe10 (Estilo Imagem 4) -->
+      <div class="flex items-center justify-center gap-1 text-3xl sm:text-4xl font-extrabold tracking-tight">
+        <span class="text-white">Investe</span>
+        <span class="text-[#c29b61] inline-flex items-center">10<i data-lucide="trending-up" class="w-7 h-7 ml-0.5 stroke-[2.5]"></i></span>
+      </div>
+
+      <!-- Título & Subtítulo (Estilo Imagem 4) -->
+      <div class="space-y-3">
+        <h1 class="text-2xl sm:text-3xl font-extrabold leading-tight text-white">
+          A melhor maneira de gerenciar os seus investimentos
+        </h1>
+        <p class="text-sm text-slate-300 leading-relaxed max-w-sm mx-auto">
+          A plataforma mais amada pelos investidores. Fácil de usar, completa e poderosa. Tudo que você precisa está aqui.
+        </p>
+      </div>
+
+      <!-- Botão Único: Entre com o Google (Estilo Imagem 4) -->
+      <div class="w-full pt-2 space-y-4">
+        <button id="btn-login-google-main" class="w-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm py-4 px-6 rounded-xl shadow-lg flex items-center justify-center gap-3 transition active:scale-[0.99]">
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
+          <span>Entre com o Google</span>
+        </button>
+
+        <p id="login-error-msg" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-xl p-3"></p>
+      </div>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- TELA 2: ONBOARDING DE PERFIL (1º ACESSO APÓS LOGIN GOOGLE)          -->
+  <!-- =================================================================== -->
+  <div id="screen-onboarding" class="hidden min-h-screen bg-inv-bg flex flex-col justify-center px-4 py-8">
+    <div class="max-w-md w-full mx-auto space-y-5">
+      <div class="text-center space-y-1">
+        <h1 class="text-2xl font-extrabold text-slate-900">Complete seus dados</h1>
+        <p class="text-xs text-slate-500">Sua carteira iniciará 100% zerada para você lançar seus ativos</p>
+      </div>
+
+      <form id="onboarding-form" class="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xs space-y-4">
+        <!-- Foto de Perfil Opcional -->
+        <div class="flex flex-col items-center gap-2">
+          <label for="onb-photo-input" class="relative cursor-pointer group">
+            <div id="onb-avatar-preview" class="w-24 h-24 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center overflow-hidden text-slate-500">
+              <i data-lucide="camera" class="w-6 h-6"></i>
+              <span class="text-[10px] font-bold mt-1">Foto opcional</span>
+            </div>
+            <div class="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[#23262b] text-white flex items-center justify-center shadow">
+              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+            </div>
+          </label>
+          <input type="file" id="onb-photo-input" accept="image/*" class="hidden" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Nome completo *</label>
+          <input type="text" id="onb-name" required placeholder="Seu nome" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Celular (opcional)</label>
+          <input type="tel" id="onb-phone" placeholder="(11) 99999-9999" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1">Nome da sua 1ª Carteira *</label>
+          <input type="text" id="onb-wallet-name" required value="Carteira Principal" placeholder="Ex: RICO, XP, Principal" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+        </div>
+
+        <button type="submit" class="w-full py-3.5 rounded-xl bg-[#23262b] hover:bg-slate-800 text-white font-bold text-sm shadow-sm transition">
+          Salvar e acessar minha carteira zerada
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- TELA 3: APLICATIVO RESPONSIVO (MOBILE + DESKTOP)                    -->
+  <!-- =================================================================== -->
+  <div id="screen-app" class="hidden min-h-screen pb-24 lg:pb-10">
+
+    <!-- HEADER RESPONSIVO (MOBILE & DESKTOP) -->
+    <header class="sticky top-0 z-30 bg-white/95 lg:bg-white backdrop-blur-md border-b border-slate-200/80">
+      <div class="max-w-6xl mx-auto px-4 lg:px-6 h-15 py-2.5 flex items-center justify-between gap-4">
+        <!-- Esquerda: Logo Desktop + Seletor de Carteira -->
+        <div class="flex items-center gap-3">
+          <button onclick="window.switchMainView('home')" class="hidden lg:flex items-center gap-1 text-xl font-extrabold tracking-tight text-slate-900 mr-2">
+            <span>Investe</span>
+            <span class="text-[#c29b61] inline-flex items-center">10<i data-lucide="trending-up" class="w-4 h-4 ml-0.5"></i></span>
+          </button>
+
+          <button id="btn-wallet-selector" class="flex items-center gap-1.5 font-extrabold text-sm lg:text-base tracking-tight text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition">
+            <span id="current-wallet-name" class="truncate max-w-[150px] lg:max-w-[200px]">Carteira Principal</span>
+            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
+          </button>
+        </div>
+
+        <!-- Centro: Navegação Desktop (Telas Grandes) -->
+        <nav class="hidden lg:flex items-center gap-1">
+          <button data-nav="home" class="desktop-nav-btn active px-3.5 py-2 rounded-xl text-xs font-extrabold text-slate-900 bg-slate-100 flex items-center gap-1.5 transition">
+            <i data-lucide="home" class="w-4 h-4"></i> Home
+          </button>
+          <button data-nav="carteira" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
+            <i data-lucide="wallet" class="w-4 h-4"></i> Carteira
+          </button>
+          <button data-nav="insights" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
+            <i data-lucide="sparkles" class="w-4 h-4"></i> Insights
+          </button>
+          <button data-nav="busca" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
+            <i data-lucide="search" class="w-4 h-4"></i> Busca
+          </button>
+          <button data-nav="menu" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
+            <i data-lucide="menu" class="w-4 h-4"></i> Menu
+          </button>
+        </nav>
+
+        <!-- Direita: Ações Rápidas + Avatar -->
+        <div class="flex items-center gap-2">
+          <button id="btn-toggle-privacy" title="Ocultar valores" class="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 hover:text-slate-900 transition">
+            <i id="icon-privacy" data-lucide="eye" class="w-4 h-4"></i>
+          </button>
+          <button onclick="window.switchMainView('menu')" title="Minha Conta" class="w-9 h-9 rounded-full bg-slate-200 border border-slate-300 flex items-center justify-center overflow-hidden text-xs font-extrabold text-slate-800">
+            <span id="header-avatar-slot">IT</span>
+          </button>
+          <button id="btn-open-add-asset" title="Adicionar ativo" class="h-9 px-3 lg:px-3.5 rounded-xl bg-inv-dark hover:bg-slate-800 text-white flex items-center justify-center gap-1.5 text-xs font-bold shadow-xs transition">
+            <i data-lucide="plus" class="w-4 h-4"></i>
+            <span class="hidden sm:inline">Adicionar ativo</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Sub-abas da View CARTEIRA -->
+      <div id="carteira-subtabs" class="hidden max-w-6xl mx-auto px-4 lg:px-6 bg-white border-t border-slate-100">
+        <div class="grid grid-cols-3 lg:w-96 text-center">
+          <button data-subtab="resumo" class="subtab-btn active py-3 text-xs font-bold border-b-2 border-inv-gold text-slate-900 flex items-center justify-center gap-1.5">
+            <i data-lucide="pie-chart" class="w-3.5 h-3.5"></i> Resumo
+          </button>
+          <button data-subtab="proventos" class="subtab-btn py-3 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5">
+            <i data-lucide="coins" class="w-3.5 h-3.5"></i> Proventos
+          </button>
+          <button data-subtab="rentabilidade" class="subtab-btn py-3 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5">
+            <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> Rentabilidade
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- ================================================================= -->
+    <!-- MAIN CONTAINER (GRID RESPONSIVO: 1 COL MOBILE / MULTI-COL DESKTOP)-->
+    <!-- ================================================================= -->
+    <main class="max-w-6xl mx-auto px-4 lg:px-6 pt-4 space-y-4">
+
+      <!-- Barra discreta de indicadores macro -->
+      <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
+        <div class="flex items-center gap-4">
+          <span>SELIC: <strong id="macro-selic" class="text-slate-800">--%</strong></span>
+          <span>CDI: <strong id="macro-cdi" class="text-slate-800">--%</strong></span>
+          <span>IPCA: <strong id="macro-ipca" class="text-slate-800">--%</strong></span>
+        </div>
+        <button id="btn-refresh-quotes" class="flex items-center gap-1 text-slate-600 hover:text-slate-900 font-semibold">
+          <i data-lucide="refresh-cw" class="w-3 h-3"></i>
+          <span>Atualizar cotações</span>
+        </button>
+      </div>
+
+      <!-- =============================================================== -->
+      <!-- VIEW 1: HOME (RESPONSIVA MOBILE + DESKTOP)                      -->
+      <!-- =============================================================== -->
+      <section id="view-home" class="space-y-4">
+        <div class="pt-1 flex items-center justify-between">
+          <div>
+            <h1 id="home-greeting" class="text-xl lg:text-2xl font-extrabold text-slate-900">Boa tarde !</h1>
+            <p id="home-tenant-subtitle" class="text-xs text-slate-500">Seus investimentos consolidados em tempo real</p>
+          </div>
+        </div>
+
+        <!-- Grid Desktop: 2 Colunas (Esquerda: Carteira + Rankings | Direita: Notícias + Dividendos) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <!-- Coluna Esquerda (7 cols no Desktop) -->
+          <div class="lg:col-span-7 space-y-4">
+            <!-- Card Resumo da Carteira Selecionada -->
+            <div id="home-wallet-card" class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs cursor-pointer hover:border-slate-300 transition">
+              <div class="flex items-center justify-between mb-2">
+                <div class="flex items-center gap-1.5 font-extrabold text-base text-slate-900">
+                  <span id="home-card-wallet-name">Carteira Principal</span>
+                  <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
+                </div>
+                <span class="text-xs font-semibold text-slate-400">Ver carteira</span>
+              </div>
+
+              <div class="flex items-center justify-between pt-1">
+                <div class="flex items-center gap-2.5 text-sm flex-wrap">
+                  <span id="home-card-assets-count" class="text-slate-600 font-medium">0 ativos</span>
+                  <span class="text-slate-300">|</span>
+                  <span id="home-card-total" class="font-extrabold text-slate-900 sensitive-value">R$ 0,00</span>
+                  <span class="text-slate-300">|</span>
+                  <span id="home-card-return" class="font-bold text-emerald-600 text-xs flex items-center gap-0.5">
+                    0,00% <i data-lucide="trending-up" class="w-3.5 h-3.5"></i>
+                  </span>
+                </div>
+                <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
+              </div>
+            </div>
+
+            <!-- Card Rankings -->
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
+              <div class="flex items-center gap-2 mb-3">
+                <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
+                  <i data-lucide="award" class="w-4 h-4"></i>
+                </div>
+                <h2 class="font-extrabold text-base text-slate-900">Rankings</h2>
+              </div>
+
+              <div class="divide-y divide-slate-100">
+                <button onclick="window.openQuickClassFilter('Ações')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
+                  <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-xs">$</div>
+                    <span class="font-bold text-sm text-slate-800">Ações</span>
+                  </div>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                </button>
+                <button onclick="window.openQuickClassFilter('FIIs')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
+                  <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
+                      <i data-lucide="building-2" class="w-4 h-4"></i>
+                    </div>
+                    <span class="font-bold text-sm text-slate-800">FIIs</span>
+                  </div>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                </button>
+                <button onclick="window.openQuickClassFilter('Stocks')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
+                  <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
+                      <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
+                    </div>
+                    <span class="font-bold text-sm text-slate-800">Stocks</span>
+                  </div>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                </button>
+                <button onclick="window.openQuickClassFilter('Criptomoedas')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
+                  <div class="flex items-center gap-3">
+                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
+                      <i data-lucide="hexagon" class="w-4 h-4"></i>
+                    </div>
+                    <span class="font-bold text-sm text-slate-800">Criptomoedas</span>
+                  </div>
+                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+                </button>
+              </div>
+            </div>
+
+            <!-- Card Agenda de Dividendos -->
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
+              <div class="flex items-center gap-2 mb-3">
+                <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
+                  <i data-lucide="calendar-plus" class="w-4 h-4"></i>
+                </div>
+                <h2 class="font-extrabold text-base text-slate-900">Agenda de Dividendos</h2>
+              </div>
+              <div class="flex flex-wrap gap-2">
+                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">Ações</button>
+                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">FIIs</button>
+                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">Stocks</button>
+                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">REITs</button>
+                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">ETFs Internacionais</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Coluna Direita (5 cols no Desktop): Notícias Diárias + Insights CTA -->
+          <div class="lg:col-span-5 space-y-4">
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs space-y-3">
+              <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                  <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
+                    <i data-lucide="newspaper" class="w-4 h-4"></i>
+                  </div>
+                  <div>
+                    <h2 class="font-extrabold text-base text-slate-900">Notícias da Economia</h2>
+                    <p class="text-[11px] text-slate-500">Atualização diária do mercado</p>
+                  </div>
+                </div>
+                <button id="btn-refresh-news" class="text-xs font-bold text-slate-600 hover:text-slate-900 px-2.5 py-1 rounded-lg bg-slate-100">
+                  Atualizar
+                </button>
+              </div>
+              <div id="economy-news-list" class="divide-y divide-slate-100"></div>
+            </div>
+
+            <button id="btn-banner-insights" class="w-full bg-inv-dark hover:bg-slate-800 text-white rounded-2xl p-4 flex items-center justify-between shadow-sm transition">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="sparkles" class="w-5 h-5 text-inv-gold"></i>
+                <span class="font-bold text-sm">Ver Insights inteligentes da carteira</span>
+              </div>
+              <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- VIEW 2: CARTEIRA (RESUMO | PROVENTOS | RENTABILIDADE)           -->
+      <!-- =============================================================== -->
+      <section id="view-carteira" class="hidden space-y-4">
+        <div id="subview-resumo" class="space-y-4">
+          <!-- Card Escuro de Patrimônio Total -->
+          <div class="bg-inv-dark text-white rounded-2xl p-5 lg:p-6 shadow-md flex items-center gap-4">
+            <div class="w-14 h-14 rounded-full bg-slate-800/90 border border-slate-700 flex items-center justify-center shrink-0">
+              <i data-lucide="piggy-bank" class="w-7 h-7 text-inv-gold"></i>
+            </div>
+            <div class="flex-1 min-w-0">
+              <p class="text-xs text-slate-400 font-medium">Patrimônio total</p>
+              <div class="flex items-center gap-2.5 mt-0.5 flex-wrap">
+                <span id="wallet-patrimonio-total" class="text-2xl lg:text-3xl font-extrabold tracking-tight sensitive-value">R$ 0,00</span>
+                <span id="wallet-rentabilidade-pill" class="px-2.5 py-0.5 rounded-full bg-slate-800 text-emerald-400 text-xs font-bold flex items-center gap-1">
+                  0,00% <i data-lucide="trending-up" class="w-3 h-3"></i>
+                </span>
+              </div>
+              <p class="text-xs text-slate-400 mt-2">Valor investido</p>
+              <p id="wallet-valor-investido" class="text-sm font-bold text-white sensitive-value">R$ 0,00</p>
+            </div>
+          </div>
+
+          <!-- Grid Desktop para Gráficos lado a lado (Rosca + Evolução) -->
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- Gráfico de Rosca: Ativos na carteira -->
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
+              <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
+                <h2 class="font-extrabold text-base text-slate-900">Ativos na carteira</h2>
+                <select id="filter-class-select" class="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-700 focus:outline-none">
+                  <option value="TODOS">Todos os tipos</option>
+                  <option value="Ações">Ações</option>
+                  <option value="FIIs">FIIs</option>
+                  <option value="Tesouro Direto">Tesouro Direto</option>
+                  <option value="ETFs">ETFs</option>
+                  <option value="Stocks">Stocks</option>
+                  <option value="REITs">REITs</option>
+                  <option value="Criptomoedas">Criptomoedas</option>
+                  <option value="Renda Fixa">Renda Fixa</option>
+                </select>
+              </div>
+
+              <div class="relative h-56 my-4 flex items-center justify-center">
+                <canvas id="chart-donut-classes"></canvas>
+                <div id="donut-empty-overlay" class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
+                  <span class="text-xs font-bold text-slate-400">Carteira Zerada</span>
+                  <span class="text-[11px] text-slate-400">Adicione seu 1º ativo</span>
+                </div>
+              </div>
+
+              <div id="donut-legend-list" class="space-y-2.5 pt-2"></div>
+            </div>
+
+            <!-- Gráfico de Barras: Evolução do Patrimônio -->
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs flex flex-col justify-between">
+              <h2 class="font-extrabold text-base text-slate-900 mb-3">Evolução do Patrimônio</h2>
+              <div class="relative h-64 w-full my-auto">
+                <canvas id="chart-evolucao-barras"></canvas>
+              </div>
+            </div>
+          </div>
+
+          <!-- Cabeçalho Meus Ativos (N) + Botão "+ Adicionar ativo" -->
+          <div class="flex items-center justify-between pt-2">
+            <h2 id="meus-ativos-title" class="text-lg font-extrabold text-slate-900">Meus ativos (0)</h2>
+            <button id="btn-add-asset-inline" class="bg-inv-dark hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-xs transition">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              Adicionar ativo
+            </button>
+          </div>
+
+          <!-- Lista de Cards Agrupados por Classe -->
+          <div id="grouped-assets-container" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+        </div>
+
+        <!-- SUB-ABA: PROVENTOS -->
+        <div id="subview-proventos" class="hidden space-y-4">
+          <div class="grid grid-cols-2 gap-3">
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
+              <span class="text-xs text-slate-500 font-medium">Total Recebido</span>
+              <div id="div-total-pago" class="text-xl font-extrabold text-emerald-600 mt-1 sensitive-value">R$ 0,00</div>
+            </div>
+            <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
+              <span class="text-xs text-slate-500 font-medium">Provisionado</span>
+              <div id="div-total-prov" class="text-xl font-extrabold text-amber-600 mt-1 sensitive-value">R$ 0,00</div>
+            </div>
+          </div>
+
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <div class="flex items-center justify-between mb-3">
+              <h3 class="font-extrabold text-base text-slate-900">Agenda & Histórico de Proventos</h3>
+              <button id="btn-open-div-modal" class="px-3 py-1.5 rounded-xl bg-inv-dark text-white text-xs font-bold flex items-center gap-1">
+                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Lançar
+              </button>
+            </div>
+            <div id="dividends-list-container" class="divide-y divide-slate-100"></div>
+          </div>
+        </div>
+
+        <!-- SUB-ABA: RENTABILIDADE & IR -->
+        <div id="subview-rentabilidade" class="hidden space-y-4">
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-3">
+            <div class="flex items-center justify-between">
+              <div>
+                <h3 class="font-extrabold text-base text-slate-900">Apuração Fiscal & DARF (6015)</h3>
+                <p class="text-xs text-slate-500">Cálculo automático sobre vendas realizadas nesta carteira</p>
+              </div>
+              <span id="darf-badge-total" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-extrabold text-slate-800 sensitive-value">DARF: R$ 0,00</span>
+            </div>
+            <div id="ir-summary-box" class="grid grid-cols-2 gap-3 pt-1"></div>
+          </div>
+
+          <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
+            <h3 class="font-extrabold text-base text-slate-900 mb-3">Histórico de Movimentações</h3>
+            <div id="orders-history-container" class="divide-y divide-slate-100"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- VIEW 3: INSIGHTS DA CARTEIRA                                    -->
+      <!-- =============================================================== -->
+      <section id="view-insights" class="hidden space-y-4">
+        <div>
+          <h1 class="text-xl font-extrabold text-slate-900">Insights da Carteira</h1>
+          <p class="text-xs text-slate-500">Diagnóstico automático de diversificação, concentração, metas e renda passiva</p>
+        </div>
+
+        <div class="bg-inv-dark text-white rounded-2xl p-5 flex items-center justify-between">
+          <div>
+            <span class="text-xs uppercase tracking-wider text-slate-400 font-bold">Índice de Equilíbrio</span>
+            <div class="flex items-baseline gap-2 mt-1">
+              <span id="insight-score-value" class="text-3xl font-extrabold text-inv-gold">0</span>
+              <span class="text-sm text-slate-400">/ 100 pts</span>
+            </div>
+            <p id="insight-score-desc" class="text-xs text-slate-300 mt-1">Adicione ativos para gerar o diagnóstico completo.</p>
+          </div>
+          <div class="w-14 h-14 rounded-2xl bg-slate-800 flex items-center justify-center text-inv-gold">
+            <i data-lucide="sparkles" class="w-7 h-7"></i>
+          </div>
+        </div>
+
+        <div id="insights-cards-list" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- VIEW 4: BUSCA & NOTÍCIAS DIÁRIAS                                -->
+      <!-- =============================================================== -->
+      <section id="view-busca" class="hidden space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 space-y-3">
+            <h1 class="text-lg font-extrabold text-slate-900">Buscar Ativos B3</h1>
+            <div class="flex gap-2">
+              <input type="text" id="input-search-ticker" placeholder="Ex: PETR4, WEGE3, MXRF11" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm uppercase font-semibold focus:outline-none focus:border-slate-900" />
+              <button id="btn-search-ticker" class="px-4 py-2.5 rounded-xl bg-inv-dark text-white text-xs font-bold">Buscar</button>
+            </div>
+            <div id="ticker-search-result" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3.5"></div>
+          </div>
+
+          <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 space-y-3">
+            <div class="flex items-center justify-between">
+              <h2 class="font-extrabold text-base text-slate-900">Últimas Notícias — Economia & Mercados</h2>
+              <span class="text-[11px] font-semibold text-emerald-600">Ao vivo</span>
+            </div>
+            <div id="busca-news-list" class="divide-y divide-slate-100"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- VIEW 5: MENU (IDÊNTICO ÀS IMAGENS 1, 2 E 3 ENVIADAS)            -->
+      <!-- =============================================================== -->
+      <section id="view-menu" class="hidden max-w-2xl mx-auto">
+
+        <!-- SUBTELA A: MENU PRINCIPAL (IMAGENS 1 E 2) -->
+        <div id="menu-main-panel" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-6">
+          <!-- Topo Voltar -->
+          <div class="flex items-center justify-between">
+            <button onclick="window.switchMainView('home')" class="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800">
+              <i data-lucide="arrow-left" class="w-5 h-5"></i>
+            </button>
+            <span class="text-xs font-bold text-slate-400">Menu</span>
+            <div class="w-9"></div>
+          </div>
+
+          <!-- Bloco MINHA CONTA (Imagem 1) -->
+          <div class="space-y-3">
+            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400">MINHA CONTA</p>
+
+            <div class="flex items-center gap-3.5">
+              <div id="menu-user-avatar" class="w-16 h-16 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center text-lg font-extrabold text-slate-700 shrink-0 border border-slate-200">
+                IT
+              </div>
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between">
+                  <div class="min-w-0">
+                    <h2 id="menu-user-name" class="font-extrabold text-base text-slate-900 truncate">Investidor</h2>
+                    <p id="menu-user-email" class="text-xs text-slate-500 truncate">--</p>
+                  </div>
+                  <button id="btn-go-account-settings" class="p-1.5 text-slate-400 hover:text-slate-900">
+                    <i data-lucide="chevron-right" class="w-5 h-5"></i>
+                  </button>
+                </div>
+
+                <!-- Botão Degradê Dourado/Escuro "Quero ser investidor PRO" (Imagem 1) -->
+                <button id="btn-pro-banner" class="mt-2.5 w-full sm:w-auto px-5 py-2 rounded-full text-white text-xs font-bold flex items-center justify-center gap-2 shadow-xs" style="background: linear-gradient(90deg, #23262b 0%, #8c7043 100%);">
+                  <i data-lucide="crown" class="w-3.5 h-3.5 text-[#e6c280]"></i>
+                  <span>Quero ser investidor PRO</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bloco FERRAMENTAS (Imagens 1 e 2) -->
+          <div class="space-y-1">
+            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400 mb-2">FERRAMENTAS</p>
+
+            <div class="divide-y divide-slate-100">
+              <button onclick="window.switchMainView('carteira')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="wallet" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Minha Carteira</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button onclick="window.switchMainView('busca')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="search" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Buscar Ativos</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button onclick="window.switchMainView('insights')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="heart" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Favoritos & Insights</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button onclick="window.switchMainView('busca')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="newspaper" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Últimas Notícias</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button onclick="window.goToDividends()" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="calendar" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Agenda de Dividendos</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-open-wallets-from-menu" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="badge-check" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Carteiras Recomendadas & Minhas Carteiras</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button onclick="window.openQuickClassFilter('Ações')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="award" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Rankings</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-open-calculators" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="calculator" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Calculadoras</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-open-beginner-guide" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="help-circle" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Guia do Iniciante</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Bloco MAIS OPÇÕES (Imagem 2) -->
+          <div class="space-y-1 pt-2">
+            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400 mb-2">MAIS OPÇÕES</p>
+
+            <div class="divide-y divide-slate-100">
+              <button id="btn-menu-notifications" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="bell" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Notificações</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-menu-account-settings-2" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="info" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Configurações de Conta</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-menu-support" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="life-buoy" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Suporte</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+
+              <button id="btn-menu-about" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
+                <div class="flex items-center gap-3.5">
+                  <i data-lucide="info" class="w-5 h-5 text-slate-500"></i>
+                  <span class="text-sm font-semibold text-slate-800">Sobre o Investe10</span>
+                </div>
+                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              </button>
+            </div>
+          </div>
+
+          <!-- Importação B3 & Token Brapi -->
+          <div class="pt-3 border-t border-slate-100 space-y-3">
+            <label class="w-full py-3 px-4 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-between cursor-pointer">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-600"></i>
+                <span class="text-xs font-bold text-slate-800">Importar Planilha da B3 (.xlsx / .csv)</span>
+              </div>
+              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+              <input type="file" id="input-b3-file" accept=".xlsx,.xls,.csv" class="hidden" />
+            </label>
+
+            <div class="flex gap-2">
+              <input type="text" id="cfg-brapi-token" placeholder="Token gratuito Brapi.dev (Cotações B3)" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs" />
+              <button id="btn-save-brapi" class="px-4 py-2 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBTELA B: CONFIGURAÇÕES DE CONTA (IMAGEM 3 ENVIADA) -->
+        <div id="menu-account-settings-panel" class="hidden bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-5">
+          <!-- Header Voltar + Título -->
+          <div class="flex items-center gap-3">
+            <button id="btn-back-to-menu" class="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800">
+              <i data-lucide="arrow-left" class="w-5 h-5"></i>
+            </button>
+            <h2 class="text-base font-extrabold text-slate-900">Configurações de Conta</h2>
+          </div>
+
+          <!-- Avatar Central com Lápis + E-mail (Imagem 3) -->
+          <div class="flex flex-col items-center gap-2 pt-1">
+            <label for="settings-photo-input" class="relative cursor-pointer">
+              <div id="settings-avatar-preview" class="w-20 h-20 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center text-xl font-extrabold text-slate-700 border border-slate-200">
+                IT
+              </div>
+              <div class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-[#23262b] text-white flex items-center justify-center border-2 border-white shadow">
+                <i data-lucide="pencil" class="w-3 h-3"></i>
+              </div>
+            </label>
+            <input type="file" id="settings-photo-input" accept="image/*" class="hidden" />
+            <p id="settings-user-email" class="text-xs font-semibold text-slate-600">--</p>
+          </div>
+
+          <!-- Meus dados + Editar (Imagem 3) -->
+          <div class="space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="font-extrabold text-sm text-slate-900">Meus dados</h3>
+              <button type="button" id="btn-save-account-data" class="text-xs font-bold text-slate-800 hover:text-inv-gold">Salvar dados</button>
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Nome completo</label>
+              <input type="text" id="settings-fullname" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+            </div>
+
+            <div>
+              <label class="block text-xs text-slate-400 mb-1">Celular</label>
+              <input type="tel" id="settings-phone" placeholder="(11) 99999-9999" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+            </div>
+          </div>
+
+          <!-- 5 Toggles idênticos à Imagem 3 -->
+          <div class="space-y-3.5 pt-2">
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-slate-600">Manter conectado</span>
+              <label class="inv-switch">
+                <input type="checkbox" id="toggle-keep-connected" checked />
+                <span class="inv-slider"></span>
+              </label>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-slate-600">Biometria</span>
+              <label class="inv-switch">
+                <input type="checkbox" id="toggle-biometry" />
+                <span class="inv-slider"></span>
+              </label>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-slate-600">Receber notificações de proventos</span>
+              <label class="inv-switch">
+                <input type="checkbox" id="toggle-notif-dividends" checked />
+                <span class="inv-slider"></span>
+              </label>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-slate-600">Receber notificações de notícias</span>
+              <label class="inv-switch">
+                <input type="checkbox" id="toggle-notif-news" checked />
+                <span class="inv-slider"></span>
+              </label>
+            </div>
+            <div class="flex items-center justify-between">
+              <span class="text-sm font-medium text-slate-600">Receber notificações de comentários</span>
+              <label class="inv-switch">
+                <input type="checkbox" id="toggle-notif-comments" />
+                <span class="inv-slider"></span>
+              </label>
+            </div>
+          </div>
+
+          <!-- Card "Liberar acesso aos benefícios PRO" (Imagem 3) -->
+          <button id="btn-pro-card-settings" class="w-full py-3.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-between transition">
+            <div class="flex items-center gap-2.5 text-sm font-semibold text-slate-800">
+              <i data-lucide="crown" class="w-4 h-4 text-slate-700"></i>
+              <span>Liberar acesso aos <span class="text-[#c29b61] font-bold">benefícios PRO</span></span>
+            </div>
+            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+          </button>
+
+          <!-- Sair da Conta Google -->
+          <button id="btn-logout-google" class="w-full py-3 rounded-xl border border-rose-200 hover:bg-rose-50 text-xs font-bold text-rose-600 flex items-center justify-center gap-2 transition">
+            <i data-lucide="log-out" class="w-4 h-4"></i>
+            Sair da conta Google
+          </button>
+        </div>
+      </section>
+
+    </main>
+
+    <!-- ================================================================= -->
+    <!-- BOTTOM NAVIGATION BAR (MOBILE)                                    -->
+    <!-- ================================================================= -->
+    <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200/90 px-2 pb-safe">
+      <div class="max-w-3xl mx-auto grid grid-cols-5 h-16">
+        <button data-nav="home" class="bottom-nav-btn active flex flex-col items-center justify-center gap-1 text-slate-900">
+          <i data-lucide="home" class="w-5 h-5"></i>
+          <span class="text-[11px] font-extrabold">Home</span>
+        </button>
+        <button data-nav="carteira" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+          <i data-lucide="wallet" class="w-5 h-5"></i>
+          <span class="text-[11px] font-semibold">Carteira</span>
+        </button>
+        <button data-nav="insights" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+          <i data-lucide="sparkles" class="w-5 h-5"></i>
+          <span class="text-[11px] font-semibold">Insights</span>
+        </button>
+        <button data-nav="busca" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+          <i data-lucide="search" class="w-5 h-5"></i>
+          <span class="text-[11px] font-semibold">Busca</span>
+        </button>
+        <button data-nav="menu" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
+          <i data-lucide="menu" class="w-5 h-5"></i>
+          <span class="text-[11px] font-semibold">Menu</span>
+        </button>
+      </div>
+    </nav>
+  </div>
+
+  <!-- =================================================================== -->
+  <!-- MODAL: ADICIONAR ATIVO (RESPONSIVO MOBILE + DESKTOP)                -->
+  <!-- =================================================================== -->
+  <div id="add-asset-modal" class="fixed inset-0 z-50 hidden bg-inv-bg lg:bg-black/40 lg:backdrop-blur-xs overflow-y-auto lg:flex lg:items-center lg:justify-center lg:p-4">
+    <div class="w-full max-w-lg mx-auto bg-inv-bg lg:bg-white lg:rounded-3xl lg:shadow-2xl px-4 py-4 lg:p-6 space-y-5">
+      <div class="flex items-center gap-3">
+        <button id="btn-close-add-asset" class="w-9 h-9 rounded-full hover:bg-slate-200/70 flex items-center justify-center text-slate-800">
+          <i data-lucide="arrow-left" class="w-5 h-5"></i>
+        </button>
+        <h2 class="text-lg font-extrabold text-slate-900">Adicionar ativo</h2>
+      </div>
+
+      <div class="bg-slate-200/70 p-1 rounded-2xl grid grid-cols-2 gap-1">
+        <button type="button" id="btn-type-compra" class="py-2.5 rounded-xl bg-white shadow-xs font-bold text-sm text-slate-900 flex items-center justify-center gap-2 transition">
+          <i data-lucide="arrow-down-left" class="w-4 h-4 text-emerald-600"></i> Compra
+        </button>
+        <button type="button" id="btn-type-venda" class="py-2.5 rounded-xl font-semibold text-sm text-slate-600 flex items-center justify-center gap-2 transition">
+          <i data-lucide="arrow-up-right" class="w-4 h-4 text-rose-500"></i> Venda
+        </button>
+      </div>
+
+      <form id="add-asset-form" class="space-y-4">
+        <input type="hidden" id="form-op-type" value="COMPRA" />
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1.5">Tipo de ativo</label>
+          <button type="button" id="btn-open-class-sheet" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-left text-sm font-bold text-slate-900 flex items-center justify-between">
+            <span id="selected-asset-class-label">Ações</span>
+            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
+          </button>
+        </div>
+
+        <div>
+          <label class="block text-xs font-semibold text-slate-500 mb-1.5">Ativo (Ticker)</label>
+          <input type="text" id="form-ticker" required placeholder="Ex: TAEE11, PETR3, IVVB11, IPCA+2037" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold uppercase text-slate-900 focus:outline-none focus:border-slate-900" />
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Data de compra</label>
+            <input type="date" id="form-date" required class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Quantidade</label>
+            <input type="number" step="any" id="form-qtd" required placeholder="0" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Preço em R$</label>
+            <input type="number" step="any" id="form-price" required placeholder="0,00" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Outros custos</label>
+            <input type="number" step="any" id="form-costs" value="0" placeholder="0,00" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
+          </div>
+        </div>
+
+        <div class="bg-slate-200/60 rounded-xl px-4 py-3.5 flex items-center justify-between">
+          <span class="text-sm font-bold text-slate-700">Valor total:</span>
+          <span id="form-total-preview" class="text-base font-extrabold text-slate-900">R$ 0,00</span>
+        </div>
+
+        <button type="submit" class="w-full bg-inv-dark hover:bg-slate-800 text-white font-bold text-sm py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-sm transition">
+          <i data-lucide="plus" class="w-4 h-4"></i>
+          Adicionar ativo
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET / MODAL: SELECIONE O TIPO DE ATIVO -->
+  <div id="class-sheet-modal" class="fixed inset-0 z-50 hidden items-end lg:items-center justify-center bg-black/40 backdrop-blur-xs">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl lg:rounded-3xl p-5 max-h-[82vh] overflow-y-auto shadow-2xl">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <h3 class="font-extrabold text-base text-slate-900">Selecione o tipo de ativo</h3>
+        <button id="btn-close-class-sheet" class="p-1 text-slate-500 hover:text-slate-900">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="asset-classes-list" class="divide-y divide-slate-100 mt-2"></div>
+    </div>
+  </div>
+
+  <!-- BOTTOM SHEET / MODAL: TROCAR / CRIAR CARTEIRA (MULTI-WALLET) -->
+  <div id="wallet-sheet-modal" class="fixed inset-0 z-50 hidden items-end lg:items-center justify-center bg-black/40 backdrop-blur-xs">
+    <div class="bg-white w-full max-w-lg rounded-t-3xl lg:rounded-3xl p-5 max-h-[80vh] overflow-y-auto shadow-2xl space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+        <h3 class="font-extrabold text-base text-slate-900">Minhas Carteiras</h3>
+        <button id="btn-close-wallet-sheet" class="p-1 text-slate-500 hover:text-slate-900">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div id="wallet-sheet-list" class="divide-y divide-slate-100"></div>
+      <button id="btn-new-wallet-from-sheet" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold flex items-center justify-center gap-1.5">
+        <i data-lucide="plus" class="w-4 h-4"></i>
+        Criar Nova Carteira
+      </button>
+    </div>
+  </div>
+
+  <!-- MODAL: NOVO PROVENTO -->
+  <div id="div-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
+    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="font-extrabold text-base text-slate-900">Lançar Provento</h3>
+        <button id="btn-close-div-modal" class="text-slate-400 hover:text-slate-800">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <form id="form-new-dividend" class="space-y-3">
+        <div class="grid grid-cols-2 gap-2">
+          <input type="text" id="div-ticker" required placeholder="Ticker (ex: TAEE11)" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold uppercase" />
+          <select id="div-tipo" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+            <option value="Dividendo">Dividendo</option>
+            <option value="JCP">JCP</option>
+            <option value="Rendimento">Rendimento FII</option>
+            <option value="Juros Selic">Juros Selic</option>
+          </select>
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <input type="date" id="div-data" required class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold" />
+          <select id="div-status" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
+            <option value="PAGO">Pago</option>
+            <option value="PROVISIONADO">Provisionado</option>
+          </select>
+        </div>
+        <input type="number" step="any" id="div-valor" required placeholder="Valor líquido (R$)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
+        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar Provento</button>
+      </form>
+    </div>
+  </div>
+
+  <script type="module" src="./firebase-config.js"></script>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
