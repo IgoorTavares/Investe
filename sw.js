@@ -1,4 +1,4 @@
-const CACHE_NAME = 'investe-v17-purchase-metrics';
+const CACHE_NAME = 'investe-v16-login-dark';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase-config.js', './manifest.json', './favicon.ico', './icons/favicon-16x16.png', './icons/favicon-32x32.png', './icons/apple-touch-icon.png', './icons/icon-192x192.png', './icons/icon-512x512.png'];
 
 self.addEventListener('install', (e) => {

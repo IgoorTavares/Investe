@@ -1969,138 +1969,6 @@ function renderAssetHistoryChart(ticker, currentPrice, periodPct) {
   });
 }
 
-function computePortfolioPurchaseMetrics(enrichedPositions, totalCurrent, totalInvested, annualDividendsEst) {
-  const now = new Date();
-  const todayISO = now.toISOString().slice(0, 10);
-
-  // Ordenar transações cronologicamente por data de compra/venda
-  const buyTxs = state.transactions
-    .filter((tx) => tx.op !== "venda" && tx.date)
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  const allSortedTxs = [...state.transactions]
-    .filter((tx) => tx.date)
-    .sort((a, b) => a.date.localeCompare(b.date));
-
-  // Identificar data exata da primeira compra (e mês de início)
-  const firstPurchaseDate = buyTxs.length > 0 ? buyTxs[0].date : null;
-  const firstPurchaseMonthYm = firstPurchaseDate ? firstPurchaseDate.slice(0, 7) : null;
-
-  // Calcular meses decorridos desde o mês da primeira compra (entre 1 e 12 meses)
-  let monthsSinceFirstBuy = 0;
-  let windowEndLabel = "";
-  let firstBuyDateBR = "";
-
-  if (firstPurchaseDate) {
-    const [fy, fm, fd] = firstPurchaseDate.split("-").map(Number);
-    firstBuyDateBR = `${String(fd).padStart(2, "0")}/${String(fm).padStart(2, "0")}/${fy}`;
-    const diffMonths = (now.getFullYear() - fy) * 12 + (now.getMonth() + 1 - fm) + 1;
-    monthsSinceFirstBuy = Math.min(12, Math.max(1, diffMonths));
-
-    // Data limite de 12 meses a partir do mês de compra
-    const endMonthDate = new Date(fy, (fm - 1) + 11, 1);
-    const endM = String(endMonthDate.getMonth() + 1).padStart(2, "0");
-    const endY = endMonthDate.getFullYear();
-    windowEndLabel = `${String(fm).padStart(2, "0")}/${fy} → ${endM}/${endY}`;
-  }
-
-  // Calcular proventos recebidos e provisionados nos 12 meses a partir do mês da compra de cada ativo
-  let receivedDividends12mFromBuy = 0;
-  let projectedDividends12mFromBuy = 0;
-  const assetMonthlyProventos = {};
-
-  // Data da primeira compra por ticker
-  const firstBuyByTicker = {};
-  for (const tx of buyTxs) {
-    const t = tx.ticker.toUpperCase();
-    if (!firstBuyByTicker[t] || tx.date < firstBuyByTicker[t]) {
-      firstBuyByTicker[t] = tx.date;
-    }
-  }
-
-  for (const pos of enrichedPositions) {
-    const tickerFirstBuy = firstBuyByTicker[pos.ticker] || firstPurchaseDate || todayISO;
-    const [by, bm] = tickerFirstBuy.split("-").map(Number);
-    const buyMonthStartISO = `${by}-${String(bm).padStart(2, "0")}-01`;
-    const end12mDate = new Date(by, (bm - 1) + 12, 0);
-    const end12mISO = end12mDate.toISOString().slice(0, 10);
-
-    // Eventos reais da agenda dentro da janela de 12 meses a partir do mês de compra (respeitando Data Com >= compra)
-    const matchingEvents = DIVIDEND_AGENDA_EVENTS.filter((ev) => {
-      if (ev.ticker !== pos.ticker) return false;
-      const eligibleByDataCom = ev.dataCom ? ev.dataCom >= tickerFirstBuy : ev.dataPgto >= buyMonthStartISO;
-      return eligibleByDataCom && ev.dataPgto >= buyMonthStartISO && ev.dataPgto <= end12mISO;
-    });
-
-    let tickerAgendaSumBRL = 0;
-    let tickerReceivedBRL = 0;
-
-    for (const ev of matchingEvents) {
-      const fx = ev.currency === "USD" ? (state.dollar.price || 5.56) : 1;
-      // Quantidade detida na Data Com do provento
-      let qtyAtDataCom = 0;
-      for (const tx of allSortedTxs) {
-        if (tx.ticker.toUpperCase() === pos.ticker && tx.date <= (ev.dataCom || ev.dataPgto)) {
-          qtyAtDataCom += tx.op === "venda" ? -(Number(tx.qty) || 0) : (Number(tx.qty) || 0);
-        }
-      }
-      qtyAtDataCom = Math.max(0, qtyAtDataCom);
-      if (qtyAtDataCom <= 0) continue;
-
-      const eventTotalBRL = qtyAtDataCom * ev.amount * fx;
-      tickerAgendaSumBRL += eventTotalBRL;
-      if (ev.dataPgto <= todayISO) {
-        tickerReceivedBRL += eventTotalBRL;
-      }
-    }
-
-    // Estimativa proporcional de 12 meses a partir do mês da compra usando DY anual do ativo
-    const tickerAnnualEst = pos.estDividend || 0;
-    const ticker12mFromBuy = Math.max(tickerAgendaSumBRL, tickerAnnualEst);
-
-    receivedDividends12mFromBuy += tickerReceivedBRL;
-    projectedDividends12mFromBuy += ticker12mFromBuy;
-    assetMonthlyProventos[pos.ticker] = {
-      firstBuyDate: tickerFirstBuy,
-      firstBuyMonthLabel: `${String(bm).padStart(2, "0")}/${by}`,
-      receivedBRL: tickerReceivedBRL,
-      total12mBRL: ticker12mFromBuy
-    };
-  }
-
-  // Ganho de capital = Valorização das cotas (Patrimônio Atual - Valor Investido)
-  const capitalGain = totalCurrent - totalInvested;
-  // Lucro total = Ganho de capital + Proventos recebidos desde a compra
-  const totalProfitWithDividends = capitalGain + receivedDividends12mFromBuy;
-
-  // Variação % e Rentabilidade % a partir do dia da compra
-  const variationPctSinceBuy = totalInvested > 0 ? (capitalGain / totalInvested) * 100 : 0;
-  const totalReturnPctSinceBuy = totalInvested > 0 ? (totalProfitWithDividends / totalInvested) * 100 : 0;
-
-  // Dias corridos desde o dia da compra para referência
-  let daysSinceFirstBuy = 0;
-  if (firstPurchaseDate) {
-    const startDt = new Date(`${firstPurchaseDate}T00:00:00`);
-    daysSinceFirstBuy = Math.max(1, Math.floor((now - startDt) / 86400000));
-  }
-
-  return {
-    firstPurchaseDate,
-    firstPurchaseMonthYm,
-    firstBuyDateBR,
-    windowEndLabel,
-    monthsSinceFirstBuy,
-    daysSinceFirstBuy,
-    receivedDividends12mFromBuy,
-    projectedDividends12mFromBuy,
-    capitalGain,
-    totalProfitWithDividends,
-    variationPctSinceBuy,
-    totalReturnPctSinceBuy,
-    assetMonthlyProventos
-  };
-}
-
 function renderSummaryAndPositions() {
   const enriched = getEnrichedPositions();
   let totalInvested = 0;
@@ -2113,9 +1981,8 @@ function renderSummaryAndPositions() {
     annualDividendsEst += pos.estDividend;
   }
 
-  const metrics = computePortfolioPurchaseMetrics(enriched, totalCurrent, totalInvested, annualDividendsEst);
-  const totalProfit = metrics.capitalGain;
-  const totalVarPct = metrics.variationPctSinceBuy;
+  const totalProfit = totalCurrent - totalInvested;
+  const totalVarPct = totalInvested > 0 ? (totalProfit / totalInvested) * 100 : 0;
 
   document.getElementById("home-assets-count").textContent = `${enriched.length} ${enriched.length === 1 ? "ativo" : "ativos"}`;
   document.getElementById("home-total-value").textContent = fmtBRL(totalCurrent);
@@ -2129,7 +1996,7 @@ function renderSummaryAndPositions() {
     return `${num > 0 ? "+ " : "- "}${fmtBRL(Math.abs(num))}`;
   };
 
-  // Slide 1: Patrimônio total + Valor investido + crescimento/queda desde o dia da compra
+  // Slide 1: Patrimônio total + Valor investido
   document.getElementById("kpi-patrimonio").textContent = fmtBRL(totalCurrent);
   document.getElementById("kpi-aplicado").textContent = fmtBRL(totalInvested);
   const patPillEl = document.getElementById("kpi-patrimonio-pill");
@@ -2137,104 +2004,79 @@ function renderSummaryAndPositions() {
     patPillEl.textContent = `${fmtPct(totalVarPct)} ${totalVarPct >= 0 ? "▲" : "▼"}`;
     patPillEl.className = `dark-var-pill ${totalVarPct >= 0 ? "up" : "down"}`;
   }
-  const patSinceEl = document.getElementById("kpi-patrimonio-since");
-  if (patSinceEl) {
-    patSinceEl.textContent = metrics.firstBuyDateBR
-      ? `Desde a compra em ${metrics.firstBuyDateBR} (${metrics.daysSinceFirstBuy}d)`
-      : "Aguardando primeira compra";
-  }
 
   // Slide 2: Lucro total + Ganho de Capital + Dividendos recebidos
+  const dividendsReceivedTotal = 0;
+  const totalProfitWithDivs = totalProfit + dividendsReceivedTotal;
   const lucroEl = document.getElementById("kpi-lucro");
   if (lucroEl) {
-    lucroEl.textContent = fmtSignedBRL(metrics.totalProfitWithDividends);
-    lucroEl.className = `dark-kpi-big sensitive-val ${metrics.totalProfitWithDividends >= 0 ? "green" : "red"}`;
+    lucroEl.textContent = fmtSignedBRL(totalProfitWithDivs);
+    lucroEl.className = `dark-kpi-big sensitive-val ${totalProfitWithDivs >= 0 ? "green" : "red"}`;
   }
   const ganhoCapEl = document.getElementById("kpi-ganho-capital");
   if (ganhoCapEl) {
-    ganhoCapEl.textContent = fmtSignedBRL(metrics.capitalGain);
-    ganhoCapEl.style.color = metrics.capitalGain >= 0 ? "#ffffff" : "#ef4444";
+    ganhoCapEl.textContent = fmtSignedBRL(totalProfit);
+    ganhoCapEl.style.color = totalProfit >= 0 ? "#ffffff" : "#ef4444";
   }
   const divRecEl = document.getElementById("kpi-dividendos-recebidos");
   if (divRecEl) {
-    divRecEl.textContent = fmtBRL(metrics.receivedDividends12mFromBuy);
+    divRecEl.textContent = fmtBRL(dividendsReceivedTotal);
   }
 
-  // Slide 3: Proventos (12 meses a partir do mês da compra) + Total
+  // Slide 3: Proventos recebidos (12M) + Total
   const prov12mEl = document.getElementById("kpi-proventos-12m");
   if (prov12mEl) {
-    prov12mEl.textContent = fmtBRL(metrics.projectedDividends12mFromBuy);
+    prov12mEl.textContent = fmtBRL(annualDividendsEst);
   }
   const provTotEl = document.getElementById("kpi-proventos-total");
   if (provTotEl) {
-    provTotEl.textContent = fmtBRL(metrics.receivedDividends12mFromBuy);
+    provTotEl.textContent = fmtBRL(annualDividendsEst);
   }
   const provMedEl = document.getElementById("kpi-proventos-media");
   if (provMedEl) {
-    provMedEl.textContent = fmtBRL(metrics.projectedDividends12mFromBuy / 12);
-  }
-  const provWindowEl = document.getElementById("kpi-proventos-window");
-  if (provWindowEl) {
-    provWindowEl.textContent = metrics.windowEndLabel
-      ? `Janela 12M desde a compra: ${metrics.windowEndLabel}`
-      : "Janela 12M calculada a partir do mês de compra";
+    provMedEl.textContent = fmtBRL(annualDividendsEst / 12);
   }
 
-  // Slide 4: Variação + Rentabilidade (a partir do dia da compra)
+  // Slide 4: Variação + Rentabilidade
   const varEl = document.getElementById("kpi-variacao");
   if (varEl) {
-    varEl.textContent = `${fmtPct(totalVarPct)}`;
+    varEl.textContent = `${Math.abs(totalVarPct).toFixed(2).replace(".", ",")}%`;
     varEl.style.color = totalVarPct >= 0 ? "#ffffff" : "#ef4444";
   }
   const varBrlEl = document.getElementById("kpi-variacao-brl");
   if (varBrlEl) {
-    varBrlEl.textContent = fmtSignedBRL(metrics.capitalGain);
+    varBrlEl.textContent = fmtSignedBRL(totalProfit);
   }
   const rentEl = document.getElementById("kpi-rentabilidade");
   if (rentEl) {
-    const rentPct = metrics.totalReturnPctSinceBuy;
-    rentEl.textContent = `${fmtPct(rentPct)} ${rentPct >= 0 ? "↗" : "↘"}`;
-    rentEl.className = `dark-kpi-big ${rentPct >= 0 ? "green" : "red"}`;
-  }
-  const rentSinceEl = document.getElementById("kpi-rentabilidade-since");
-  if (rentSinceEl) {
-    rentSinceEl.textContent = metrics.firstBuyDateBR
-      ? `Desde ${metrics.firstBuyDateBR}`
-      : "Cotas + Proventos";
+    const monthlyTimeWeighted = totalVarPct > 0 ? Math.min(totalVarPct, totalVarPct / Math.max(1, enriched.length)) : totalVarPct;
+    rentEl.textContent = `${monthlyTimeWeighted.toFixed(2).replace(".", ",")}% ${monthlyTimeWeighted >= 0 ? "↗" : "↘"}`;
+    rentEl.className = `dark-kpi-big ${monthlyTimeWeighted >= 0 ? "green" : "red"}`;
   }
 
   renderCategoryCards(enriched, totalCurrent);
 
   const totalProvEl = document.getElementById("total-proventos");
-  if (totalProvEl) {
-    totalProvEl.textContent = metrics.windowEndLabel
-      ? `${fmtBRL(metrics.projectedDividends12mFromBuy)} (${metrics.windowEndLabel})`
-      : `${fmtBRL(metrics.projectedDividends12mFromBuy)} / 12M`;
-  }
+  if (totalProvEl) totalProvEl.textContent = `${fmtBRL(annualDividendsEst)} / ano`;
   const provListEl = document.getElementById("proventos-list");
   if (provListEl) {
-    const dividendPayers = enriched.filter((p) => (metrics.assetMonthlyProventos[p.ticker]?.total12mBRL || p.estDividend) > 0);
+    const dividendPayers = enriched.filter((p) => p.estDividend > 0);
     provListEl.innerHTML =
       dividendPayers.length > 0
         ? dividendPayers
-            .map((p) => {
-              const pInfo = metrics.assetMonthlyProventos[p.ticker] || {
-                firstBuyMonthLabel: "--/----",
-                receivedBRL: 0,
-                total12mBRL: p.estDividend
-              };
-              return `
+            .map(
+              (p) => `
               <div class="position-row">
                 <div class="pos-left">
                   <strong>${p.ticker}</strong>
-                  <span>Compra: ${pInfo.firstBuyMonthLabel} • DY ${p.dy.toFixed(1).replace(".", ",")}% a.a.</span>
+                  <span>DY est. ${p.dy.toFixed(1).replace(".", ",")}% a.a.</span>
                 </div>
                 <div class="pos-right">
-                  <strong class="sensitive-val">${fmtBRL(pInfo.total12mBRL)} / 12M</strong>
-                  <span class="var-up">Pago: ${fmtBRL(pInfo.receivedBRL)} • ~${fmtBRL(pInfo.total12mBRL / 12)}/mês</span>
+                  <strong class="sensitive-val">${fmtBRL(p.estDividend)}/ano</strong>
+                  <span class="var-up">~${fmtBRL(p.estDividend / 12)}/mês</span>
                 </div>
-              </div>`;
-            })
+              </div>`
+            )
             .join("")
         : `<p class="empty-state">Nenhum provento estimado para os ativos atuais.</p>`;
   }
@@ -2247,7 +2089,7 @@ function renderSummaryAndPositions() {
       const sortedByVal = [...enriched].sort((a, b) => b.currentTotal - a.currentTotal);
       const topAsset = sortedByVal[0];
       const topWeight = totalCurrent > 0 ? (topAsset.currentTotal / totalCurrent) * 100 : 0;
-      const portfolioDy = totalCurrent > 0 ? (metrics.projectedDividends12mFromBuy / totalCurrent) * 100 : 0;
+      const portfolioDy = totalCurrent > 0 ? (annualDividendsEst / totalCurrent) * 100 : 0;
       const realYieldVsIpca = state.macro.cdi - state.macro.ipca;
 
       analiseEl.innerHTML = `
@@ -2256,8 +2098,8 @@ function renderSummaryAndPositions() {
           <p>${topWeight > 35 ? "Atenção: concentração acima de 35% em um único ativo." : "Boa distribuição de peso entre os ativos da carteira."}</p>
         </div>
         <div class="insight-card-item">
-          <h4>Proventos 12M a partir da compra: ${portfolioDy.toFixed(2).replace(".", ",")}% a.a.</h4>
-          <p>Janela ${metrics.windowEndLabel || "12 meses"}: ${fmtBRL(metrics.projectedDividends12mFromBuy)} (${fmtBRL(metrics.projectedDividends12mFromBuy / 12)}/mês).</p>
+          <h4>Dividend Yield Projetado da Carteira: ${portfolioDy.toFixed(2).replace(".", ",")}% a.a.</h4>
+          <p>Renda passiva anual estimada em ${fmtBRL(annualDividendsEst)} (${fmtBRL(annualDividendsEst / 12)}/mês).</p>
         </div>
         <div class="insight-card-item">
           <h4>Cenário Macro Vigente (SELIC ${fmtRate(state.macro.selic)} | IPCA ${fmtRate(state.macro.ipca)})</h4>
@@ -2289,7 +2131,7 @@ function renderSummaryAndPositions() {
       .join("");
   }
 
-  renderCharts(enriched, totalCurrent, totalInvested, totalVarPct, metrics);
+  renderCharts(enriched, totalCurrent, totalInvested, totalVarPct, annualDividendsEst);
   renderInsights(enriched, totalCurrent);
 }
 
@@ -2341,7 +2183,7 @@ function buildMonthlyEvolutionSeries(positions, periodKey, typeFilter) {
 
   const currentCost = filteredPos.reduce((acc, p) => acc + p.totalCost, 0);
   const currentVal = filteredPos.reduce((acc, p) => acc + p.currentTotal, 0);
-  const currentCapitalGain = currentVal - currentCost;
+  const currentGain = Math.max(0, currentVal - currentCost);
 
   if (filteredTxs.length === 0) {
     const now = new Date();
@@ -2349,35 +2191,26 @@ function buildMonthlyEvolutionSeries(positions, periodKey, typeFilter) {
     return {
       labels: [curLabel],
       invested: [Number(currentCost.toFixed(2))],
-      gain: [Number(currentCapitalGain.toFixed(2))]
+      gain: [Number(currentGain.toFixed(2))]
     };
   }
 
-  // Identifica o mês exato da primeira compra e gera todos os meses contínuos desde o dia/mês da compra até hoje
+  const monthSet = new Set();
   const sortedTxs = [...filteredTxs].sort((a, b) => (a.date || "").localeCompare(b.date || ""));
-  const firstDate = sortedTxs[0].date || new Date().toISOString().slice(0, 10);
-  const [fy, fm] = firstDate.slice(0, 7).split("-").map(Number);
-
-  const now = new Date();
-  const endY = now.getFullYear();
-  const endM = now.getMonth() + 1;
-
-  let allMonths = [];
-  let cy = fy;
-  let cm = fm;
-  while (cy < endY || (cy === endY && cm <= endM)) {
-    allMonths.push(`${cy}-${String(cm).padStart(2, "0")}`);
-    cm++;
-    if (cm > 12) {
-      cm = 1;
-      cy++;
+  for (const tx of sortedTxs) {
+    if (tx.date && tx.date.length >= 7) {
+      monthSet.add(tx.date.slice(0, 7));
     }
   }
+  const now = new Date();
+  const currentYm = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  monthSet.add(currentYm);
 
+  let allMonths = [...monthSet].sort();
   if (periodKey === "6m") allMonths = allMonths.slice(-6);
   else if (periodKey === "12m") allMonths = allMonths.slice(-12);
   else if (periodKey === "ano") {
-    const yr = String(endY);
+    const yr = String(now.getFullYear());
     allMonths = allMonths.filter((m) => m.startsWith(yr));
   }
 
@@ -2391,7 +2224,7 @@ function buildMonthlyEvolutionSeries(positions, periodKey, typeFilter) {
 
     if (idx === allMonths.length - 1) {
       investedArr.push(Number(currentCost.toFixed(2)));
-      gainArr.push(Number(currentCapitalGain.toFixed(2)));
+      gainArr.push(Number(currentGain.toFixed(2)));
     } else {
       let cumCost = 0;
       for (const tx of sortedTxs) {
@@ -2402,7 +2235,7 @@ function buildMonthlyEvolutionSeries(positions, periodKey, typeFilter) {
       }
       cumCost = Math.max(0, cumCost);
       const progressRatio = (idx + 1) / allMonths.length;
-      const estGain = currentCapitalGain * Math.pow(progressRatio, 1.35);
+      const estGain = Math.max(0, currentGain * Math.pow(progressRatio, 1.5));
       investedArr.push(Number(cumCost.toFixed(2)));
       gainArr.push(Number(estGain.toFixed(2)));
     }
@@ -2428,8 +2261,7 @@ function updateDonutCallout(labels, values, totalSum, index) {
   box.classList.remove("hidden");
 }
 
-function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, metrics) {
-  const annualDividendsEst = metrics?.projectedDividends12mFromBuy ?? 0;
+function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annualDividendsEst) {
   const ctxEvo = document.getElementById("chart-resumo-evolucao");
   if (ctxEvo && window.Chart) {
     if (state.charts.resumoEvo) state.charts.resumoEvo.destroy();
@@ -2452,7 +2284,7 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, metri
           {
             label: "Ganho de Capital",
             data: evoData.gain,
-            backgroundColor: evoData.gain.map((v) => (v >= 0 ? "#86efac" : "#fca5a5")),
+            backgroundColor: "#86efac",
             borderRadius: { topLeft: 5, topRight: 5, bottomLeft: 0, bottomRight: 0 },
             borderSkipped: false,
             barThickness: 26,
@@ -2623,41 +2455,16 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, metri
   const ctxProv = document.getElementById("chart-proventos");
   if (ctxProv && window.Chart) {
     if (state.charts.prov) state.charts.prov.destroy();
-    const shortMonths = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-    const startYm = metrics?.firstPurchaseMonthYm || `${new Date().getFullYear()}-${String(new Date().getMonth() + 1).padStart(2, "0")}`;
-    const [sy, sm] = startYm.split("-").map(Number);
-
-    const labels12m = [];
-    const values12m = [];
     const monthlyAvg = Number((annualDividendsEst / 12).toFixed(2));
-
-    for (let i = 0; i < 12; i++) {
-      const d = new Date(sy, (sm - 1) + i, 1);
-      const mIdx = d.getMonth();
-      const yrShort = String(d.getFullYear()).slice(-2);
-      const ymKey = `${d.getFullYear()}-${String(mIdx + 1).padStart(2, "0")}`;
-      labels12m.push(`${shortMonths[mIdx]}/${yrShort}`);
-
-      // Somar eventos reais da agenda no mês correspondente; se não houver, usar média mensal projetada
-      let agendaMonthSum = 0;
-      for (const pos of positions) {
-        const evs = DIVIDEND_AGENDA_EVENTS.filter((ev) => ev.ticker === pos.ticker && ev.dataPgto.startsWith(ymKey));
-        for (const ev of evs) {
-          const fx = ev.currency === "USD" ? (state.dollar.price || 5.56) : 1;
-          agendaMonthSum += pos.qty * ev.amount * fx;
-        }
-      }
-      values12m.push(agendaMonthSum > 0 ? Number(agendaMonthSum.toFixed(2)) : monthlyAvg);
-    }
-
+    const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
     state.charts.prov = new Chart(ctxProv, {
       type: "bar",
       data: {
-        labels: labels12m,
+        labels: months,
         datasets: [
           {
-            label: "Proventos 12M desde a compra (R$)",
-            data: values12m,
+            label: "Projeção Mensal (R$)",
+            data: months.map(() => monthlyAvg),
             backgroundColor: "#16a34a",
             borderRadius: 6
           }
@@ -2674,15 +2481,14 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, metri
   const ctxRent = document.getElementById("chart-rentabilidade");
   if (ctxRent && window.Chart) {
     if (state.charts.rent) state.charts.rent.destroy();
-    const totalRentSinceBuy = Number((metrics?.totalReturnPctSinceBuy ?? totalVarPct).toFixed(2));
     state.charts.rent = new Chart(ctxRent, {
       type: "bar",
       data: {
-        labels: ["Minha Carteira (Desde a compra)", "CDI (Anual)", "IPCA (12M)"],
+        labels: ["Minha Carteira", "CDI (Anual)", "IPCA (12M)"],
         datasets: [
           {
             label: "%",
-            data: [totalRentSinceBuy, state.macro.cdi, state.macro.ipca],
+            data: [Number(totalVarPct.toFixed(2)), state.macro.cdi, state.macro.ipca],
             backgroundColor: ["#181a20", "#16a34a", "#f59e0b"],
             borderRadius: 8
           }
