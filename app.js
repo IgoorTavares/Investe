@@ -40,13 +40,118 @@ try {
 
 const B3_STANDARD_FEE_RATE = 0.0003;
 
+// Token opcional da brapi.dev (https://brapi.dev/dashboard). Sem token a brapi limita
+// as consultas; nesse caso o app cai automaticamente no Yahoo Finance.
+const BRAPI_TOKEN = "";
+
+// Tipos de ativo negociados na B3 (taxa B3 e sufixo .SA no Yahoo)
+const B3_TYPES = ["Ações", "FIIs", "ETFs", "BDRs"];
+// Tipos cotados em dólar (convertidos para R$ na consolidação)
+const USD_TYPES = ["Stocks / Internacional"];
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// Data local no formato AAAA-MM-DD (toISOString usa UTC e "pula" o dia depois das 21h no Brasil)
+function localISODate(date = new Date()) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = 9000) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function isUsdType(type) {
+  return USD_TYPES.includes(type);
+}
+
+function brapiUrl(path, params = {}) {
+  const qs = new URLSearchParams(params);
+  if (BRAPI_TOKEN) qs.set("token", BRAPI_TOKEN);
+  const query = qs.toString();
+  return `https://brapi.dev/api${path}${query ? `?${query}` : ""}`;
+}
+
+// Símbolo equivalente no Yahoo Finance (null quando não existe, ex.: Tesouro Direto)
+function yahooSymbolFor(ticker, type) {
+  const t = (ticker || "").toUpperCase();
+  if (!t) return null;
+  if (type === "Tesouro Direto" || t.startsWith("IPCA") || t.startsWith("SELIC") || t.startsWith("PREFIXADO")) return null;
+  if (type === "Criptomoedas") return `${t}-BRL`;
+  if (isUsdType(type)) return t;
+  return `${t}.SA`;
+}
+
+// Proxies CORS usados para ler o Yahoo Finance direto do navegador (tenta em ordem)
+const CORS_PROXIES = [
+  (url) => `https://api.allorigins.win/raw?url=${encodeURIComponent(url)}`
+];
+
+// A brapi recusa requisições simultâneas (erro 429): todas passam por esta fila, uma por vez.
+// Sem token ela responde 401 para quase todos os ativos; nesse caso paramos de insistir na sessão.
+let brapiQueue = Promise.resolve();
+let brapiNeedsToken = false;
+
+function brapiFetch(path, params = {}, timeoutMs = 8000) {
+  const run = async () => {
+    if (brapiNeedsToken && !BRAPI_TOKEN) return null;
+    try {
+      const res = await fetchWithTimeout(brapiUrl(path, params), {}, timeoutMs);
+      if (res.status === 401 && !BRAPI_TOKEN) {
+        brapiNeedsToken = true;
+        console.info("brapi: crie um token grátis em https://brapi.dev/dashboard e coloque em BRAPI_TOKEN (app.js).");
+        return null;
+      }
+      if (!res.ok) return null;
+      return await res.json();
+    } catch (e) {
+      return null;
+    }
+  };
+  const p = brapiQueue.then(run, run);
+  brapiQueue = p.catch(() => null);
+  return p;
+}
+
+async function fetchYahooChart(symbol, query, timeoutMs = 8000) {
+  const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${query}`;
+  for (const buildProxy of CORS_PROXIES) {
+    try {
+      const res = await fetchWithTimeout(buildProxy(yahooUrl), {}, timeoutMs);
+      if (!res.ok) continue;
+      const json = await res.json();
+      const result = json?.chart?.result?.[0];
+      if (result) return result;
+    } catch (e) {
+      // tenta o próximo proxy
+    }
+  }
+  return null;
+}
+
 const CATEGORY_META = {
   "Ações": { label: "Ações", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>', order: 1 },
   "FIIs": { label: "FIIs", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M9 22v-4h6v4"></path><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"></path></svg>', order: 2 },
   "Tesouro Direto": { label: "Tesouro Direto", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 22 7 12 2"></polygon><line x1="6" y1="7" x2="6" y2="18"></line><line x1="10" y1="7" x2="10" y2="18"></line><line x1="14" y1="7" x2="14" y2="18"></line><line x1="18" y1="7" x2="18" y2="18"></line><line x1="3" y1="21" x2="21" y2="21"></line></svg>', order: 3 },
   "ETFs": { label: "ETFs Nacionais", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>', order: 4 },
   "Stocks / Internacional": { label: "Stocks / Internacional", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>', order: 5 },
-  "Criptomoedas": { label: "Criptomoedas", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>', order: 6 }
+  "Criptomoedas": { label: "Criptomoedas", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg>', order: 6 },
+  "BDRs": { label: "BDRs", icon: '<svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 21h18"></path><path d="M5 21V10l7-5 7 5v11"></path><path d="M9 21v-6h6v6"></path></svg>', order: 7 }
 };
 
 const ASSET_CATALOG = [
@@ -418,7 +523,8 @@ const DEFAULT_GOALS = {
   "Tesouro Direto": 25,
   "ETFs": 25,
   "Stocks / Internacional": 0,
-  "Criptomoedas": 0
+  "Criptomoedas": 0,
+  "BDRs": 0
 };
 
 const state = {
@@ -458,8 +564,8 @@ const state = {
   detailRealReturn: false,
   agendaCategory: "Ações",
   agendaDateType: "datacom",
-  agendaYear: 2026,
-  agendaMonth: 10,
+  agendaYear: new Date().getFullYear(),
+  agendaMonth: new Date().getMonth(),
   agendaSearchQuery: "",
   agendaReturnView: "home",
   newsSourceFilter: "TODAS",
@@ -509,17 +615,20 @@ const state = {
     marketCloseBRKey: "",
     marketCloseUSKey: "",
     dividendsPaidKeys: {},
-    targetSignalKeys: {}
+    targetSignalKeys: {},
+    indexAlertKeys: {}
   },
   charts: {}
 };
+
+const DEFAULT_PROFILE = JSON.parse(JSON.stringify(state.profile));
 
 const fmtBRL = (val) =>
   Number(val || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 
 const fmtCurrency = (val, curr = "BRL") => {
   if (curr === "USD") {
-    return `US$ ${Number(val || 0).toFixed(2).replace(".", ",")}`;
+    return `US$ ${Number(val || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   }
   return fmtBRL(val);
 };
@@ -537,6 +646,12 @@ const fmtPct = (val) => {
   const sign = num > 0 ? "+" : "";
   return `${sign}${num.toFixed(2).replace(".", ",")}%`;
 };
+
+// Quantidade sem "lixo" de ponto flutuante (ex.: 0.30000000000000004 → 0,3)
+const fmtQty = (val) => Number(val || 0).toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+
+// Formata o preço do ativo na moeda em que ele é cotado (US$ para stocks, R$ para o resto)
+const fmtAssetPrice = (val, type) => (isUsdType(type) ? fmtCurrency(val, "USD") : fmtBRL(val));
 
 const fmtPlainPct = (val) => `${Number(val || 0).toFixed(2).replace(".", ",")}%`;
 const fmtRate = (val) => `${Number(val || 0).toFixed(2).replace(".", ",")}%`;
@@ -583,7 +698,7 @@ function getAssetInfo(ticker) {
     ticker: t,
     name: t,
     type: "Ações",
-    price: 10.0,
+    price: null, // sem cotação conhecida: usa a cotação ao vivo ou o preço médio pago
     changePct: 0,
     pl: null,
     dy: 0,
@@ -599,7 +714,7 @@ async function fetchMacroRates() {
   renderMacroRates();
 
   const fetchBcbSeries = async (seriesCode) => {
-    const res = await fetch(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.${seriesCode}/dados/ultimos/1?formato=json`);
+    const res = await fetchWithTimeout(`https://api.bcb.gov.br/dados/serie/bcdata.sgs.${seriesCode}/dados/ultimos/1?formato=json`);
     if (!res.ok) return null;
     const arr = await res.json();
     const rawVal = arr?.[0]?.valor;
@@ -637,7 +752,7 @@ function renderMacroRates() {
   if (ipcaEl) ipcaEl.textContent = fmtRate(state.macro.ipca);
 }
 
-async function fetchHistoricalClosePrice(tickerRaw, dateStr) {
+async function fetchHistoricalClosePrice(tickerRaw, dateStr, typeHint = null) {
   const ticker = (tickerRaw || "").trim().toUpperCase();
   if (!ticker || !dateStr) return null;
 
@@ -646,37 +761,57 @@ async function fetchHistoricalClosePrice(tickerRaw, dateStr) {
     return found ? { price: found.price, source: "Referência" } : null;
   }
 
-  try {
-    const url = `https://brapi.dev/api/quote/${encodeURIComponent(ticker)}?range=3mo&interval=1d`;
-    const res = await fetch(url);
-    if (res.ok) {
-      const data = await res.json();
-      const result = data?.results?.[0];
-      const hist = result?.historicalDataPrice;
-      if (Array.isArray(hist) && hist.length > 0) {
-        const targetTs = Math.floor(new Date(`${dateStr}T23:59:59`).getTime() / 1000);
-        const sorted = [...hist]
-          .filter((item) => typeof item.close === "number" && item.close > 0)
-          .sort((a, b) => a.date - b.date);
+  const targetTs = Math.floor(new Date(`${dateStr}T23:59:59`).getTime() / 1000);
+  const ageDays = (Date.now() / 1000 - targetTs) / 86400;
+  // Escolhe o intervalo do histórico pela idade da data (antes era fixo em 3 meses)
+  const range = ageDays <= 85 ? "3mo" : ageDays <= 175 ? "6mo" : ageDays <= 360 ? "1y" : ageDays <= 720 ? "2y" : ageDays <= 1800 ? "5y" : "max";
 
-        let chosen = null;
-        for (const bar of sorted) {
-          if (bar.date <= targetTs) {
-            chosen = bar;
-          } else {
-            break;
-          }
-        }
-        if (!chosen && sorted.length > 0) {
-          chosen = sorted[sorted.length - 1];
-        }
-        if (chosen) {
-          return { price: Number(chosen.close.toFixed(2)), source: "Fechamento B3" };
+  // Último fechamento no dia ou antes dele. Se a data é anterior ao histórico, não chuta o preço atual.
+  const pickCloseOnOrBefore = (bars) => {
+    let chosen = null;
+    for (const bar of bars) {
+      if (bar.ts <= targetTs) chosen = bar;
+      else break;
+    }
+    return chosen;
+  };
+
+  const assetType = typeHint || getAssetInfo(ticker).type;
+  const isB3 =B3_TYPES.includes(assetType) && !isUsdType(assetType);
+
+  if (isB3) {
+    try {
+      const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range, interval: "1d" });
+      if (data) {
+        const hist = data?.results?.[0]?.historicalDataPrice;
+        if (Array.isArray(hist) && hist.length > 0) {
+          const bars = hist
+            .filter((item) => typeof item.close === "number" && item.close > 0)
+            .map((item) => ({ ts: item.date, close: item.close }))
+            .sort((a, b) => a.ts - b.ts);
+          const chosen = pickCloseOnOrBefore(bars);
+          if (chosen) return { price: Number(chosen.close.toFixed(2)), source: "Fechamento B3" };
         }
       }
-      if (typeof result?.regularMarketPrice === "number") {
-        return { price: Number(result.regularMarketPrice.toFixed(2)), source: "Cotação atual" };
-      }
+    } catch (e) {
+      console.warn("brapi indisponível para histórico, tentando Yahoo:", e);
+    }
+  }
+
+  try {
+    const symbol = yahooSymbolFor(ticker, assetType);
+    if (symbol) {
+      const period1 = targetTs - 86400 * 10;
+      const period2 = targetTs + 86400;
+      const result = await fetchYahooChart(symbol, `period1=${period1}&period2=${period2}&interval=1d`);
+      const timestamps = result?.timestamp || [];
+      const closes = result?.indicators?.quote?.[0]?.close || [];
+      const bars = timestamps
+        .map((ts, i) => ({ ts, close: closes[i] }))
+        .filter((b) => typeof b.close === "number" && b.close > 0)
+        .sort((a, b) => a.ts - b.ts);
+      const chosen = pickCloseOnOrBefore(bars) || bars[bars.length - 1];
+      if (chosen) return { price: Number(chosen.close.toFixed(2)), source: isB3 ? "Fechamento B3" : "Fechamento" };
     }
   } catch (e) {
     console.warn("Fallback para catálogo local:", e);
@@ -698,27 +833,46 @@ function recalculateModalTotals(autoUpdateB3Fee = true) {
   const gross = qty * price;
 
   if (autoUpdateB3Fee) {
-    const isB3Exchange = ["Ações", "FIIs", "ETFs"].includes(assetType);
+    const isB3Exchange = B3_TYPES.includes(assetType);
     const fee = isB3Exchange && gross > 0 ? Number((gross * B3_STANDARD_FEE_RATE).toFixed(2)) : 0;
     costsInput.value = fee.toFixed(2);
   }
 
   const costs = parseFloat(costsInput.value) || 0;
   const total = state.operationType === "compra" ? gross + costs : Math.max(0, gross - costs);
-  document.getElementById("modal-total-value").textContent = fmtBRL(total);
+  document.getElementById("modal-total-value").textContent = isUsdType(assetType)
+    ? `${fmtCurrency(total, "USD")} (≈ ${fmtBRL(total * state.dollar.price)})`
+    : fmtBRL(total);
 }
+
+// Ajusta textos do formulário conforme a moeda do tipo de ativo
+function syncAssetModalCurrencyLabels() {
+  const assetType = document.getElementById("asset-type")?.value;
+  const priceLabel = document.querySelector('label[for="asset-price"]');
+  if (priceLabel) priceLabel.textContent = isUsdType(assetType) ? "Preço em US$" : "Preço em R$";
+  const dateLabel = document.querySelector('label[for="asset-date"]');
+  if (dateLabel) dateLabel.textContent = state.operationType === "venda" ? "Data da venda" : "Data de compra";
+  const submitBtn = document.querySelector('#add-asset-form button[type="submit"]');
+  if (submitBtn) submitBtn.textContent = state.operationType === "venda" ? "Registrar venda" : "+ Adicionar ativo";
+}
+
+let historicalPriceRequestSeq = 0;
 
 async function handleTickerOrDateChange() {
   const ticker = document.getElementById("asset-ticker").value.trim().toUpperCase();
   const dateStr = document.getElementById("asset-date").value;
+  const assetType = document.getElementById("asset-type").value;
   const badge = document.getElementById("historical-price-badge");
 
-  if (!ticker || ticker.length < 3 || !dateStr) return;
+  if (!ticker || ticker.length < 2 || !dateStr) return;
 
+  const requestId = ++historicalPriceRequestSeq;
   badge.textContent = "Buscando...";
   badge.classList.remove("hidden");
 
-  const result = await fetchHistoricalClosePrice(ticker, dateStr);
+  const result = await fetchHistoricalClosePrice(ticker, dateStr, assetType);
+  // Ignora respostas atrasadas de buscas anteriores (ticker/data mudaram nesse meio tempo)
+  if (requestId !== historicalPriceRequestSeq) return;
   if (result && result.price > 0) {
     document.getElementById("asset-price").value = result.price.toFixed(2);
     badge.textContent = result.source;
@@ -728,48 +882,124 @@ async function handleTickerOrDateChange() {
   }
 }
 
-function getConsolidatedPositions() {
+// Momento de criação de um lançamento (desempate quando duas ordens têm a mesma data)
+function getTxCreatedMs(tx) {
+  if (Number(tx.createdAtMs) > 0) return Number(tx.createdAtMs);
+  if (typeof tx.createdAt?.toMillis === "function") return tx.createdAt.toMillis();
+  if (tx.createdAt?.seconds) return tx.createdAt.seconds * 1000;
+  if (typeof tx.createdAt === "number") return tx.createdAt;
+  const fromId = /^tx_(\d+)$/.exec(tx.id || "");
+  return fromId ? Number(fromId[1]) : 0;
+}
+
+// Ordem cronológica: o preço médio depende da ordem compra → venda.
+// O Firestore devolve os documentos em ordem de ID (aleatória), por isso é obrigatório ordenar.
+function getSortedTransactions(direction = "asc") {
+  const mult = direction === "asc" ? 1 : -1;
+  return [...state.transactions].sort((a, b) => {
+    const byDate = (a.date || "").localeCompare(b.date || "");
+    if (byDate !== 0) return byDate * mult;
+    return (getTxCreatedMs(a) - getTxCreatedMs(b)) * mult;
+  });
+}
+
+// Câmbio usado no custo: o registrado na ordem (novas ordens) ou o dólar atual (ordens antigas)
+function getTxFxRate(tx) {
+  if (!isUsdType(tx.type || getAssetInfo(tx.ticker).type)) return 1;
+  const fx = Number(tx.fxRate);
+  return fx > 0 ? fx : state.dollar.price;
+}
+
+function getConsolidatedPositions(untilDate = null) {
   const map = {};
-  for (const tx of state.transactions) {
-    const t = tx.ticker.toUpperCase();
+  for (const tx of getSortedTransactions("asc")) {
+    if (!tx.ticker) continue;
+    if (untilDate && (tx.date || "") > untilDate) continue;
+    const t = String(tx.ticker).toUpperCase();
     if (!map[t]) {
       map[t] = {
         ticker: t,
         type: tx.type || getAssetInfo(t).type,
         qty: 0,
-        totalCost: 0
+        totalCost: 0,
+        totalCostNative: 0
       };
     }
     const q = Number(tx.qty) || 0;
     const p = Number(tx.price) || 0;
     const c = Number(tx.costs) || 0;
+    const fx = getTxFxRate(tx);
 
     if (tx.op === "venda") {
       if (map[t].qty > 0) {
-        const avg = map[t].totalCost / map[t].qty;
-        map[t].qty = Math.max(0, map[t].qty - q);
-        map[t].totalCost = Math.max(0, map[t].totalCost - avg * q);
+        const soldQty = Math.min(q, map[t].qty);
+        const ratio = soldQty / map[t].qty;
+        map[t].totalCost = Math.max(0, map[t].totalCost * (1 - ratio));
+        map[t].totalCostNative = Math.max(0, map[t].totalCostNative * (1 - ratio));
+        map[t].qty = Math.max(0, map[t].qty - soldQty);
       }
     } else {
       map[t].qty += q;
-      map[t].totalCost += q * p + c;
+      map[t].totalCost += (q * p + c) * fx;
+      map[t].totalCostNative += q * p + c;
     }
   }
 
   return Object.values(map).filter((pos) => pos.qty > 0.00001);
 }
 
+function getHeldQty(ticker, untilDate = null) {
+  const t = String(ticker || "").toUpperCase();
+  return getConsolidatedPositions(untilDate).find((p) => p.ticker === t)?.qty || 0;
+}
+
+// Cotação atual do ativo: ao vivo > catálogo > preço médio pago
+function getCurrentQuote(ticker, fallbackPrice = 0) {
+  const t = String(ticker || "").toUpperCase();
+  const live = state.liveQuotes[t];
+  if (live && live.price > 0) return live;
+  const info = getAssetInfo(t);
+  return {
+    price: info.price > 0 ? info.price : fallbackPrice,
+    changePct: info.changePct || 0
+  };
+}
+
+// Proventos já pagos (data de pagamento até hoje) considerando a quantidade que você tinha na Data Com
+function getReceivedDividends() {
+  const todayISO = localISODate();
+  const oneYearAgo = new Date();
+  oneYearAgo.setFullYear(oneYearAgo.getFullYear() - 1);
+  const oneYearAgoISO = localISODate(oneYearAgo);
+
+  let total = 0;
+  let last12m = 0;
+  const items = [];
+  const tickersEverHeld = new Set(state.transactions.map((tx) => String(tx.ticker || "").toUpperCase()));
+
+  for (const ev of DIVIDEND_AGENDA_EVENTS) {
+    if (!tickersEverHeld.has(ev.ticker) || ev.dataPgto > todayISO) continue;
+    const qtyAtDataCom = getHeldQty(ev.ticker, ev.dataCom);
+    if (qtyAtDataCom <= 0) continue;
+    const fx = ev.currency === "USD" ? state.dollar.price : 1;
+    const amountBRL = ev.amount * qtyAtDataCom * fx;
+    total += amountBRL;
+    if (ev.dataPgto >= oneYearAgoISO) last12m += amountBRL;
+    items.push({ ...ev, qty: qtyAtDataCom, amountBRL });
+  }
+  return { total, last12m, items };
+}
+
 function getEnrichedPositions() {
   const positions = getConsolidatedPositions();
   return positions.map((pos) => {
-    const avgPrice = pos.totalCost / pos.qty;
+    const usd = isUsdType(pos.type);
+    const avgPrice = pos.totalCostNative / pos.qty; // na moeda do ativo
     const info = getAssetInfo(pos.ticker);
-    const live = state.liveQuotes[pos.ticker] || {
-      price: info.price || avgPrice,
-      changePct: info.changePct || 0
-    };
+    const live = getCurrentQuote(pos.ticker, avgPrice);
+    const fxNow = usd ? state.dollar.price : 1;
 
-    const currentTotal = pos.qty * live.price;
+    const currentTotal = pos.qty * live.price * fxNow; // sempre em R$
     const profit = currentTotal - pos.totalCost;
     const profitPct = pos.totalCost > 0 ? (profit / pos.totalCost) * 100 : 0;
     const dy = info.dy || 0;
@@ -780,6 +1010,7 @@ function getEnrichedPositions() {
       info,
       avgPrice,
       live,
+      currency: usd ? "USD" : "BRL",
       currentTotal,
       profit,
       profitPct,
@@ -805,15 +1036,11 @@ function renderTopMarquee() {
   });
 
   for (const pos of positions) {
-    const info = getAssetInfo(pos.ticker);
-    const live = state.liveQuotes[pos.ticker] || {
-      price: info.price || pos.totalCost / pos.qty,
-      changePct: info.changePct || 0
-    };
+    const live = getCurrentQuote(pos.ticker, pos.totalCostNative / pos.qty);
 
     items.push({
-      symbol: pos.ticker,
-      priceText: fmtBRL(live.price),
+      symbol: escapeHtml(pos.ticker),
+      priceText: fmtAssetPrice(live.price, pos.type),
       varText: fmtPct(live.changePct),
       isUp: live.changePct >= 0
     });
@@ -842,14 +1069,9 @@ function renderTopMarquee() {
   track.style.animationDuration = `${durationSec}s`;
 }
 
-async function refreshLiveQuotes(showFeedback = false) {
-  const btn = document.getElementById("btn-refresh-quotes");
-  if (btn) btn.classList.add("spinning");
-
-  await fetchMacroRates();
-
+async function fetchDollarRate() {
   try {
-    const usdRes = await fetch("https://economia.awesomeapi.com.br/last/USD-BRL");
+    const usdRes = await fetchWithTimeout("https://economia.awesomeapi.com.br/last/USD-BRL");
     if (usdRes.ok) {
       const usdData = await usdRes.json();
       if (usdData?.USDBRL) {
@@ -860,43 +1082,177 @@ async function refreshLiveQuotes(showFeedback = false) {
   } catch (e) {
     console.warn("Erro ao buscar Dólar:", e);
   }
+}
 
-  const positions = getConsolidatedPositions();
-  const tickers = positions
-    .map((p) => p.ticker)
-    .filter((t) => !t.startsWith("IPCA") && !t.startsWith("SELIC"));
-
-  if (tickers.length > 0) {
-    try {
-      const url = `https://brapi.dev/api/quote/${encodeURIComponent(tickers.join(","))}`;
-      const res = await fetch(url);
-      if (res.ok) {
-        const data = await res.json();
-        for (const r of data?.results || []) {
-          if (r.symbol && typeof r.regularMarketPrice === "number") {
-            state.liveQuotes[r.symbol.toUpperCase()] = {
-              price: r.regularMarketPrice,
-              changePct: typeof r.regularMarketChangePercent === "number" ? r.regularMarketChangePercent : 0
-            };
-          }
-        }
-      }
-    } catch (e) {
-      console.warn("Erro ao atualizar cotações na brapi:", e);
+// brapi: um ticker por requisição (o plano gratuito não aceita vários de uma vez)
+async function fetchBrapiQuote(ticker) {
+  try {
+    const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, {}, 7000);
+    const r = data?.results?.[0];
+    if (r && typeof r.regularMarketPrice === "number" && r.regularMarketPrice > 0) {
+      return {
+        price: r.regularMarketPrice,
+        changePct: typeof r.regularMarketChangePercent === "number" ? r.regularMarketChangePercent : 0
+      };
     }
-  }
+  } catch (e) {}
+  return null;
+}
 
-  await fetchMarketIndicesData();
-  renderAll();
-  renderInsightsHub();
-  evaluateInsightsPushTriggers();
-  if (btn) btn.classList.remove("spinning");
-  if (showFeedback) showToast("Cotações e taxas atualizadas!");
+async function fetchYahooQuote(ticker, type) {
+  const symbol = yahooSymbolFor(ticker, type);
+  if (!symbol) return null;
+  const result = await fetchYahooChart(symbol, "interval=1d&range=5d");
+  const meta = result?.meta;
+  if (!meta || !(meta.regularMarketPrice > 0)) return null;
+  const prev = meta.chartPreviousClose || meta.previousClose || 0;
+  return {
+    price: meta.regularMarketPrice,
+    changePct: prev > 0 ? ((meta.regularMarketPrice - prev) / prev) * 100 : 0
+  };
+}
+
+// Criptomoedas em R$ pela AwesomeAPI (mesma fonte do dólar, aceita várias de uma vez)
+async function fetchCryptoQuotes(tickers) {
+  if (!tickers.length) return;
+  try {
+    const pairs = tickers.map((t) => `${t}-BRL`).join(",");
+    const res = await fetchWithTimeout(`https://economia.awesomeapi.com.br/last/${pairs}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    for (const t of tickers) {
+      const row = data?.[`${t}BRL`];
+      const price = parseFloat(row?.bid);
+      if (price > 0) {
+        state.liveQuotes[t] = { price, changePct: parseFloat(row.pctChange) || 0 };
+      }
+    }
+  } catch (e) {
+    console.warn("Erro ao buscar cotação de cripto:", e);
+  }
+}
+
+async function fetchQuoteForPosition(pos) {
+  const isB3 = B3_TYPES.includes(pos.type);
+  let quote = isB3 ? await fetchBrapiQuote(pos.ticker) : null;
+  if (!quote) quote = await fetchYahooQuote(pos.ticker, pos.type);
+  if (quote) state.liveQuotes[pos.ticker] = quote;
+}
+
+let quotesRefreshPromise = null;
+let quotesRefreshPending = false;
+let quotesPendingFeedback = false;
+
+// Evita várias atualizações simultâneas: se já há uma em andamento, agenda mais uma rodada ao final
+function refreshLiveQuotes(showFeedback = false) {
+  if (quotesRefreshPromise) {
+    quotesRefreshPending = true;
+    quotesPendingFeedback = quotesPendingFeedback || showFeedback;
+    return quotesRefreshPromise;
+  }
+  quotesRefreshPromise = runLiveQuotesRefresh(showFeedback).finally(() => {
+    quotesRefreshPromise = null;
+    if (quotesRefreshPending) {
+      quotesRefreshPending = false;
+      const fb = quotesPendingFeedback;
+      quotesPendingFeedback = false;
+      refreshLiveQuotes(fb);
+    }
+  });
+  return quotesRefreshPromise;
+}
+
+async function runLiveQuotesRefresh(showFeedback = false) {
+  const btn = document.getElementById("btn-refresh-quotes");
+  if (btn) btn.classList.add("spinning");
+
+  try {
+    const positions = getConsolidatedPositions().filter((p) => yahooSymbolFor(p.ticker, p.type) !== null);
+    const cryptoTickers = positions.filter((p) => p.type === "Criptomoedas").map((p) => p.ticker);
+    const otherPositions = positions.filter((p) => p.type !== "Criptomoedas");
+
+    // Fontes diferentes em paralelo (antes era tudo sequencial); a brapi tem fila própria
+    await Promise.allSettled([
+      fetchMacroRates(),
+      fetchDollarRate(),
+      fetchMarketIndicesData(),
+      fetchCryptoQuotes(cryptoTickers),
+      ...otherPositions.map((pos) => fetchQuoteForPosition(pos))
+    ]);
+
+    renderAll();
+    renderInsightsHub();
+    evaluateInsightsPushTriggers();
+    if (showFeedback) showToast("Cotações e taxas atualizadas!");
+  } finally {
+    if (btn) btn.classList.remove("spinning");
+  }
 }
 
 function getStorageKey(suffix) {
   const uid = state.user?.uid || "guest";
   return `investe_${uid}_${suffix}`;
+}
+
+// localStorage pode estar cheio ou bloqueado (modo privado): nunca deixa isso quebrar o app
+function safeLocalSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch (e) {
+    console.warn("Não foi possível salvar no armazenamento local:", key, e);
+  }
+}
+
+function readLocalJSON(key, fallback) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw);
+    return parsed ?? fallback;
+  } catch (e) {
+    return fallback;
+  }
+}
+
+// Agrupa várias chamadas de renderização seguidas em um único quadro (snapshots do Firestore
+// e atualizações de cotação costumam chegar juntos)
+// (setTimeout em vez de requestAnimationFrame: o rAF fica congelado com a aba em segundo plano)
+let renderAllTimer = null;
+function scheduleRenderAll() {
+  if (renderAllTimer) return;
+  renderAllTimer = setTimeout(() => {
+    renderAllTimer = null;
+    renderAll();
+  }, 16);
+}
+
+function applyCachedUserData() {
+  const p = readLocalJSON(getStorageKey("profile"), null);
+  if (p) state.profile = { ...state.profile, ...p, prefs: { ...state.profile.prefs, ...(p.prefs || {}) } };
+  const savedPortfolios = readLocalJSON(getStorageKey("portfolios"), null);
+  if (Array.isArray(savedPortfolios) && savedPortfolios.length > 0) state.portfolios = savedPortfolios;
+  const savedGoals = readLocalJSON(getStorageKey("goals"), null);
+  if (savedGoals) state.allocationGoals = { ...DEFAULT_GOALS, ...savedGoals };
+  const savedFavs = readLocalJSON(getStorageKey("favs"), null);
+  if (Array.isArray(savedFavs)) state.favorites = savedFavs;
+  const savedActivePid = localStorage.getItem(getStorageKey("active_pid"));
+  if (savedActivePid && state.portfolios.some((pf) => pf.id === savedActivePid)) {
+    state.activePortfolioId = savedActivePid;
+  }
+  if (!state.portfolios.some((pf) => pf.id === state.activePortfolioId)) {
+    state.activePortfolioId = state.portfolios[0].id;
+  }
+}
+
+// Volta o estado ao padrão (usado no logout, para não vazar dados de uma conta para outra)
+function resetUserState() {
+  state.profile = JSON.parse(JSON.stringify(DEFAULT_PROFILE));
+  state.portfolios = [{ id: "rico", name: "RICO" }];
+  state.activePortfolioId = "rico";
+  state.transactions = [];
+  state.allocationGoals = { ...DEFAULT_GOALS };
+  state.favorites = [];
+  state.customTargetPrices = {};
 }
 
 let unsubscribeUserDoc = null;
@@ -951,19 +1307,19 @@ async function loadUserData() {
             subscribePortfolioTransactions();
           }
 
-          localStorage.setItem(getStorageKey("profile"), JSON.stringify(state.profile));
-          localStorage.setItem(getStorageKey("portfolios"), JSON.stringify(state.portfolios));
-          localStorage.setItem(getStorageKey("goals"), JSON.stringify(state.allocationGoals));
-          localStorage.setItem(getStorageKey("favs"), JSON.stringify(state.favorites));
-          localStorage.setItem(getStorageKey("active_pid"), state.activePortfolioId);
-
           if (!state.portfolios.some((p) => p.id === state.activePortfolioId)) {
             state.activePortfolioId = state.portfolios[0].id;
             subscribePortfolioTransactions();
           }
 
+          safeLocalSet(getStorageKey("profile"), JSON.stringify(state.profile));
+          safeLocalSet(getStorageKey("portfolios"), JSON.stringify(state.portfolios));
+          safeLocalSet(getStorageKey("goals"), JSON.stringify(state.allocationGoals));
+          safeLocalSet(getStorageKey("favs"), JSON.stringify(state.favorites));
+          safeLocalSet(getStorageKey("active_pid"), state.activePortfolioId);
+
           syncProfileUI();
-          renderAll();
+          scheduleRenderAll();
         } else {
           try {
             await setDoc(userRef, {
@@ -983,43 +1339,19 @@ async function loadUserData() {
       (err) => {
         console.error("Erro ao sincronizar documento do usuário no Firestore:", err);
         showToast("Falha na nuvem (" + (err.code || "permissão") + "). Verifique regras do Firestore.");
-        const savedProfile = localStorage.getItem(getStorageKey("profile"));
-        if (savedProfile) {
-          const p = JSON.parse(savedProfile);
-          state.profile = { ...state.profile, ...p, prefs: { ...state.profile.prefs, ...(p.prefs || {}) } };
-        }
-        const savedPortfolios = localStorage.getItem(getStorageKey("portfolios"));
-        if (savedPortfolios) state.portfolios = JSON.parse(savedPortfolios);
-        const savedGoals = localStorage.getItem(getStorageKey("goals"));
-        if (savedGoals) state.allocationGoals = { ...DEFAULT_GOALS, ...JSON.parse(savedGoals) };
-        const savedFavs = localStorage.getItem(getStorageKey("favs"));
-        if (savedFavs) state.favorites = JSON.parse(savedFavs);
+        applyCachedUserData();
         syncProfileUI();
-        renderAll();
+        scheduleRenderAll();
       }
     );
 
     syncProfileUI();
     subscribePortfolioTransactions();
   } else {
-    const savedProfile = localStorage.getItem(getStorageKey("profile"));
-    if (savedProfile) {
-      const p = JSON.parse(savedProfile);
-      state.profile = { ...state.profile, ...p, prefs: { ...state.profile.prefs, ...(p.prefs || {}) } };
-    }
-    const savedPortfolios = localStorage.getItem(getStorageKey("portfolios"));
-    if (savedPortfolios) state.portfolios = JSON.parse(savedPortfolios);
-    const savedGoals = localStorage.getItem(getStorageKey("goals"));
-    if (savedGoals) state.allocationGoals = { ...DEFAULT_GOALS, ...JSON.parse(savedGoals) };
-    const savedFavs = localStorage.getItem(getStorageKey("favs"));
-    if (savedFavs) state.favorites = JSON.parse(savedFavs);
-
-    if (!state.portfolios.some((p) => p.id === state.activePortfolioId)) {
-      state.activePortfolioId = state.portfolios[0].id;
-    }
-
+    applyCachedUserData();
     syncProfileUI();
     await loadPortfolioTransactions();
+    scheduleRenderAll();
   }
 }
 
@@ -1051,16 +1383,15 @@ function syncProfileUI() {
 }
 
 async function saveUserProfile() {
-  localStorage.setItem(getStorageKey("profile"), JSON.stringify(state.profile));
+  safeLocalSet(getStorageKey("profile"), JSON.stringify(state.profile));
+  syncProfileUI();
   if (firebaseReady && db && state.user?.uid) {
-    try {
-      await setDoc(doc(db, "users", state.user.uid), { profile: state.profile, updatedAt: serverTimestamp() }, { merge: true });
-    } catch (e) {
+    // Não bloqueia a tela esperando o servidor (sem internet a promessa só resolve ao reconectar)
+    setDoc(doc(db, "users", state.user.uid), { profile: state.profile, updatedAt: serverTimestamp() }, { merge: true }).catch((e) => {
       console.error("Erro ao salvar perfil no Firestore:", e);
       showToast("Perfil salvo só localmente (erro Firebase: " + (e.code || "permissão") + ")");
-    }
+    });
   }
-  syncProfileUI();
 }
 
 function subscribePortfolioTransactions() {
@@ -1074,16 +1405,21 @@ function subscribePortfolioTransactions() {
   unsubscribeTxCol = onSnapshot(
     colRef,
     (snap) => {
-      state.transactions = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-      localStorage.setItem(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
-      renderAll();
+      // Ignora snapshots atrasados de uma carteira que já não está ativa
+      if (pid !== state.activePortfolioId) return;
+      // Mantém lançamentos que só existem neste aparelho (salvos quando a nuvem falhou)
+      const localOnly = readLocalJSON(getStorageKey(`tx_${pid}`), []).filter((t) => t && t.localOnly);
+      const cloudTx = snap.docs.map((d) => ({ id: d.id, ...d.data({ serverTimestamps: "estimate" }) }));
+      state.transactions = [...cloudTx, ...localOnly];
+      safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
+      scheduleRenderAll();
     },
     (err) => {
       console.error("Erro ao sincronizar lançamentos:", err);
       showToast("Erro ao ler nuvem (" + (err.code || "permissão") + "). Mostrando dados locais.");
-      const raw = localStorage.getItem(getStorageKey(`tx_${pid}`));
-      state.transactions = raw ? JSON.parse(raw) : [];
-      renderAll();
+      if (pid !== state.activePortfolioId) return;
+      state.transactions = readLocalJSON(getStorageKey(`tx_${pid}`), []);
+      scheduleRenderAll();
     }
   );
 }
@@ -1093,46 +1429,65 @@ async function loadPortfolioTransactions() {
   const pid = state.activePortfolioId;
   if (!uid || !pid) return;
 
+  // Mostra imediatamente o que está salvo no aparelho (evita exibir as ordens da carteira anterior)
+  state.transactions = readLocalJSON(getStorageKey(`tx_${pid}`), []);
+
   if (firebaseReady && db) {
     subscribePortfolioTransactions();
-    return;
   }
+}
 
-  const raw = localStorage.getItem(getStorageKey(`tx_${pid}`));
-  state.transactions = raw ? JSON.parse(raw) : [];
+function saveTransactionLocally(tx, pid) {
+  const localTx = { id: `tx_${tx.createdAtMs || Date.now()}`, ...tx, localOnly: true };
+  state.transactions.push(localTx);
+  safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
+  scheduleRenderAll();
 }
 
 async function saveTransaction(tx) {
   const uid = state.user?.uid;
   const pid = state.activePortfolioId;
+  const txData = { ...tx, createdAtMs: Date.now() };
 
   if (firebaseReady && db && uid) {
-    try {
-      const colRef = collection(db, "users", uid, "portfolios", pid, "transactions");
-      await addDoc(colRef, { ...tx, createdAt: serverTimestamp() });
-      return;
-    } catch (e) {
+    const colRef = collection(db, "users", uid, "portfolios", pid, "transactions");
+    // Não espera a confirmação do servidor: o Firestore já mostra o lançamento na hora
+    // (antes, sem internet, o formulário ficava travado esperando para sempre).
+    addDoc(colRef, { ...txData, createdAt: serverTimestamp() }).catch((e) => {
       console.error("Erro ao gravar lançamento no Firestore:", e);
       showToast("Aviso: salvo só neste aparelho (erro Firebase: " + (e.code || "permissão") + ")");
-    }
+      saveTransactionLocally(txData, pid);
+    });
+    return;
   }
 
-  const localTx = { id: `tx_${Date.now()}`, ...tx };
-  state.transactions.push(localTx);
-  localStorage.setItem(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
+  saveTransactionLocally(txData, pid);
 }
 
 async function deleteTransactionById(txId) {
   const uid = state.user?.uid;
   const pid = state.activePortfolioId;
+  const tx = state.transactions.find((t) => t.id === txId);
+  if (!tx) return;
+
+  const opLabel = tx.op === "venda" ? "venda" : "compra";
+  if (!window.confirm(`Excluir a ${opLabel} de ${tx.qty} ${tx.ticker} em ${fmtShortDateBR(tx.date)}? Essa ação não pode ser desfeita.`)) {
+    return;
+  }
+
   state.transactions = state.transactions.filter((t) => t.id !== txId);
-  localStorage.setItem(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
-  renderAll();
+  safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
+  scheduleRenderAll();
+
+  if (tx.localOnly) {
+    showToast("Lançamento removido");
+    return;
+  }
 
   if (firebaseReady && db && uid) {
     try {
-      await deleteDoc(doc(db, "users", uid, "portfolios", pid, "transactions", txId));
       showToast("Lançamento removido");
+      await deleteDoc(doc(db, "users", uid, "portfolios", pid, "transactions", txId));
     } catch (e) {
       console.error("Erro ao excluir lançamento no Firestore:", e);
       showToast("Erro ao excluir na nuvem: " + (e.code || "permissão"));
@@ -1205,6 +1560,7 @@ function switchActiveView(viewId) {
   if (viewId === "insights") {
     renderInsightsHub();
   }
+  resizeVisibleCharts();
 }
 
 /* AGENDA DE DIVIDENDOS */
@@ -1212,8 +1568,8 @@ function openDividendAgendaView(category = "Ações", returnTo = "home") {
   state.agendaCategory = category;
   state.agendaReturnView = returnTo;
   state.agendaDateType = "datacom";
-  state.agendaYear = 2026;
-  state.agendaMonth = 10;
+  state.agendaYear = new Date().getFullYear();
+  state.agendaMonth = new Date().getMonth();
   state.agendaSearchQuery = "";
   const searchInput = document.getElementById("agenda-search-input");
   if (searchInput) searchInput.value = "";
@@ -1313,18 +1669,19 @@ function renderFavoritesView() {
   container.innerHTML = state.favorites
     .map((ticker) => {
       const info = getAssetInfo(ticker);
-      const live = state.liveQuotes[ticker] || { price: info.price, changePct: info.changePct };
+      const live = getCurrentQuote(ticker);
+      const safeTicker = escapeHtml(ticker);
       return `
-        <div class="position-row" style="cursor:pointer;" data-fav-open="${ticker}">
+        <div class="position-row" style="cursor:pointer;" data-fav-open="${safeTicker}">
           <div class="asset-cell-ticker">
-            <span class="asset-logo-badge" style="background:${info.color}">${info.badge}</span>
+            <span class="asset-logo-badge" style="background:${info.color}">${escapeHtml(info.badge)}</span>
             <div class="pos-left">
-              <strong>${ticker}</strong>
-              <span>${info.name} • ${info.type}</span>
+              <strong>${safeTicker}</strong>
+              <span>${escapeHtml(info.name)} • ${escapeHtml(info.type)}</span>
             </div>
           </div>
           <div class="pos-right">
-            <strong>${fmtBRL(live.price)}</strong>
+            <strong>${live.price > 0 ? fmtAssetPrice(live.price, info.type) : "—"}</strong>
             <span class="${live.changePct >= 0 ? "var-up" : "var-down"}">${fmtPct(live.changePct)}</span>
           </div>
         </div>
@@ -1553,7 +1910,7 @@ function calculatePorcentagem() {
 function renderPortfolioSelectors() {
   const select = document.getElementById("portfolio-select");
   select.innerHTML = state.portfolios
-    .map((p) => `<option value="${p.id}" ${p.id === state.activePortfolioId ? "selected" : ""}>${p.name}</option>`)
+    .map((p) => `<option value="${escapeHtml(p.id)}" ${p.id === state.activePortfolioId ? "selected" : ""}>${escapeHtml(p.name)}</option>`)
     .join("");
 
   const activeObj = state.portfolios.find((p) => p.id === state.activePortfolioId) || state.portfolios[0];
@@ -1566,23 +1923,27 @@ function renderPortfolioSelectors() {
       .map(
         (p) => `
         <div class="position-row">
-          <div class="pos-left"><strong>${p.name}</strong><span>${p.id === state.activePortfolioId ? "Ativa agora" : "Carteira secundária"}</span></div>
-          <button class="btn-dark-xs" onclick="window.__selectPortfolio('${p.id}')">Abrir</button>
+          <div class="pos-left"><strong>${escapeHtml(p.name)}</strong><span>${p.id === state.activePortfolioId ? "Ativa agora" : "Carteira secundária"}</span></div>
+          <button type="button" class="btn-dark-xs" data-select-portfolio="${escapeHtml(p.id)}" ${p.id === state.activePortfolioId ? "disabled" : ""}>${p.id === state.activePortfolioId ? "Aberta" : "Abrir"}</button>
         </div>`
       )
       .join("");
   }
 }
 
-window.__selectPortfolio = async (pid) => {
+async function selectPortfolio(pid) {
+  if (!pid || !state.portfolios.some((p) => p.id === pid)) return;
   state.activePortfolioId = pid;
-  localStorage.setItem(getStorageKey("active_pid"), pid);
+  safeLocalSet(getStorageKey("active_pid"), pid);
   if (firebaseReady && db && state.user?.uid) {
     setDoc(doc(db, "users", state.user.uid), { activePortfolioId: pid, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
   }
   await loadPortfolioTransactions();
-  await refreshLiveQuotes(false);
-};
+  renderAll();
+  refreshLiveQuotes(false);
+}
+
+window.__selectPortfolio = selectPortfolio;
 
 function renderCategoryCards(enriched, totalCurrent) {
   const container = document.getElementById("category-cards-container");
@@ -1726,12 +2087,12 @@ function renderCategoryAssetsView() {
   tbody.innerHTML = filtered
     .map(
       (pos) => `
-      <div class="asset-table-row" data-open-detail="${pos.ticker}">
+      <div class="asset-table-row" data-open-detail="${escapeHtml(pos.ticker)}">
         <div class="asset-cell-ticker">
-          <span class="asset-logo-badge" style="background:${pos.info.color}">${pos.info.badge}</span>
-          <span class="asset-ticker-text">${pos.ticker}</span>
+          <span class="asset-logo-badge" style="background:${pos.info.color}">${escapeHtml(pos.info.badge)}</span>
+          <span class="asset-ticker-text">${escapeHtml(pos.ticker)}</span>
         </div>
-        <div class="asset-cell-qty">${pos.qty}</div>
+        <div class="asset-cell-qty">${fmtQty(pos.qty)}</div>
         <div class="asset-cell-saldo sensitive-val">${fmtBRL(pos.currentTotal)}</div>
       </div>`
     )
@@ -1778,9 +2139,11 @@ function renderAssetDetailView() {
   const ticker = state.selectedTickerDetail;
   if (!ticker) return;
 
-  const info = getAssetInfo(ticker);
-  const live = state.liveQuotes[ticker] || { price: info.price, changePct: info.changePct };
   const enriched = getEnrichedPositions().find((p) => p.ticker === ticker);
+  const info = enriched?.info || getAssetInfo(ticker);
+  const assetType = enriched?.type || info.type;
+  const live = getCurrentQuote(ticker, enriched?.avgPrice || 0);
+  const fmtNum2 = (v) => (v != null && Number.isFinite(Number(v)) ? Number(v).toFixed(2).replace(".", ",") : "—");
 
   const logoEl = document.getElementById("detail-asset-logo");
   logoEl.textContent = info.badge;
@@ -1795,16 +2158,16 @@ function renderAssetDetailView() {
   favBtn.classList.toggle("active", isFav);
 
   const var12m = info.returns?.["1A"] ?? live.changePct ?? 0;
-  document.getElementById("det-cotacao").textContent = fmtBRL(live.price);
+  document.getElementById("det-cotacao").textContent = live.price > 0 ? fmtAssetPrice(live.price, assetType) : "—";
 
   const var12mEl = document.getElementById("det-var-12m");
   var12mEl.textContent = `${fmtPlainPct(var12m)} ${var12m >= 0 ? "▲" : "▼"}`;
   var12mEl.className = `var-pill-badge ${var12m >= 0 ? "up" : "down"}`;
 
-  document.getElementById("det-pl").textContent = info.pl !== null ? info.pl.toFixed(2).replace(".", ",") : "—";
-  document.getElementById("det-dy").textContent = `${info.dy.toFixed(2).replace(".", ",")}%`;
-  document.getElementById("det-pvp").textContent = info.pvp !== null ? info.pvp.toFixed(2).replace(".", ",") : "—";
-  document.getElementById("det-roe").textContent = info.roe !== null ? `${info.roe.toFixed(2).replace(".", ",")}%` : "—";
+  document.getElementById("det-pl").textContent = fmtNum2(info.pl);
+  document.getElementById("det-dy").textContent = `${fmtNum2(info.dy || 0)}%`;
+  document.getElementById("det-pvp").textContent = fmtNum2(info.pvp);
+  document.getElementById("det-roe").textContent = info.roe != null ? `${fmtNum2(info.roe)}%` : "—";
 
   const ipcaAnnual = state.macro.ipca || 4.63;
   const periodYears = { "1M": 1 / 12, "3M": 0.25, "1A": 1, "2A": 2, "5A": 5, "10A": 10 };
@@ -1853,18 +2216,19 @@ function renderAssetDetailView() {
   document.getElementById("sim-100-text").textContent =
     `Se você tivesse investido R$ 100,00 há ${periodLabels[state.detailPeriod]}, hoje você teria: ${fmtBRL(final100)}`;
 
-  renderAssetHistoryChart(ticker, live.price, selPct);
+  renderAssetHistoryChart(ticker, live.price, selPct, assetType);
 
+  const safeTicker = escapeHtml(ticker);
   const posCard = document.getElementById("detail-my-position-card");
   if (posCard) {
     if (!enriched) {
-      posCard.innerHTML = `<p class="empty-state">Você ainda não possui posição ativa de ${ticker} nesta carteira.</p>`;
+      posCard.innerHTML = `<p class="empty-state">Você ainda não possui posição ativa de ${safeTicker} nesta carteira.</p>`;
     } else {
       const varCls = enriched.profit >= 0 ? "var-up" : "var-down";
       posCard.innerHTML = `
-        <h3 class="section-subtitle">Sua Posição em ${ticker}</h3>
-        <div class="position-row"><div class="pos-left"><span>Quantidade</span></div><div class="pos-right"><span>${enriched.qty} cotas</span></div></div>
-        <div class="position-row"><div class="pos-left"><span>Preço Médio</span></div><div class="pos-right"><span>${fmtBRL(enriched.avgPrice)}</span></div></div>
+        <h3 class="section-subtitle">Sua Posição em ${safeTicker}</h3>
+        <div class="position-row"><div class="pos-left"><span>Quantidade</span></div><div class="pos-right"><span>${fmtQty(enriched.qty)} cotas</span></div></div>
+        <div class="position-row"><div class="pos-left"><span>Preço Médio</span></div><div class="pos-right"><span>${fmtAssetPrice(enriched.avgPrice, assetType)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Valor Aplicado</span></div><div class="pos-right"><span class="sensitive-val">${fmtBRL(enriched.totalCost)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Saldo Atual</span></div><div class="pos-right"><span class="sensitive-val">${fmtBRL(enriched.currentTotal)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Resultado</span></div><div class="pos-right"><span class="${varCls}">${fmtBRL(enriched.profit)} (${fmtPct(enriched.profitPct)})</span></div></div>
@@ -1875,7 +2239,8 @@ function renderAssetDetailView() {
   const provCard = document.getElementById("detail-asset-proventos-card");
   if (provCard) {
     const qty = enriched?.qty || 1;
-    const annualPerShare = live.price * ((info.dy || 0) / 100);
+    const fxNow = isUsdType(assetType) ? state.dollar.price : 1;
+    const annualPerShare = live.price * fxNow * ((info.dy || 0) / 100);
     const upcomingEvents = DIVIDEND_AGENDA_EVENTS.filter((e) => e.ticker === ticker);
     const upcomingHtml =
       upcomingEvents.length > 0
@@ -1896,8 +2261,8 @@ function renderAssetDetailView() {
         : "";
 
     provCard.innerHTML = `
-      <h3 class="section-subtitle">Proventos • ${ticker}</h3>
-      <div class="position-row"><div class="pos-left"><span>Dividend Yield (12M)</span></div><div class="pos-right"><span>${info.dy.toFixed(2).replace(".", ",")}%</span></div></div>
+      <h3 class="section-subtitle">Proventos • ${safeTicker}</h3>
+      <div class="position-row"><div class="pos-left"><span>Dividend Yield (12M)</span></div><div class="pos-right"><span>${fmtNum2(info.dy || 0)}%</span></div></div>
       <div class="position-row"><div class="pos-left"><span>Provento estimado / cota (12M)</span></div><div class="pos-right"><span>${fmtBRL(annualPerShare)}</span></div></div>
       <div class="position-row"><div class="pos-left"><span>Projeção anual na sua posição</span></div><div class="pos-right"><span class="var-up sensitive-val">${fmtBRL(annualPerShare * qty)}</span></div></div>
       ${upcomingHtml}
@@ -1905,11 +2270,100 @@ function renderAssetDetailView() {
   }
 }
 
-function renderAssetHistoryChart(ticker, currentPrice, periodPct) {
+function renderAssetHistoryChart(ticker, currentPrice, periodPct, assetType = getAssetInfo(ticker).type) {
   const ctx = document.getElementById("chart-asset-history");
   if (!ctx || !window.Chart) return;
-  if (state.charts.assetHist) state.charts.assetHist.destroy();
 
+  const period = state.detailPeriod;
+  const mode = state.detailQuoteMode;
+  const cacheKey = `${ticker}|${period}|${mode}`;
+
+  // 1) Histórico real já baixado: desenha direto
+  if (assetHistoryCache[cacheKey]) {
+    drawAssetHistoryChart(assetHistoryCache[cacheKey].labels, assetHistoryCache[cacheKey].series, assetType);
+    return;
+  }
+
+  // 2) Enquanto o histórico real carrega, mostra a curva estimada (comportamento original)
+  const sim = buildSimulatedAssetHistory(ticker, currentPrice, periodPct);
+  drawAssetHistoryChart(sim.labels, sim.series, assetType);
+
+  fetchRealAssetHistory(ticker, assetType, period, mode).then((real) => {
+    if (!real) return;
+    assetHistoryCache[cacheKey] = real;
+    const stillSame =
+      state.selectedTickerDetail === ticker && state.detailPeriod === period && state.detailQuoteMode === mode;
+    if (stillSame) drawAssetHistoryChart(real.labels, real.series, assetType);
+  });
+}
+
+const assetHistoryCache = {};
+
+const ASSET_HISTORY_RANGES = {
+  "7D": { query: "range=1mo&interval=1d", slice: 7 },
+  "30D": { query: "range=1mo&interval=1d" },
+  "6M": { query: "range=6mo&interval=1d" },
+  "1A": { query: "range=1y&interval=1d" },
+  "5A": { query: "range=5y&interval=1wk" },
+  "10A": { query: "range=10y&interval=1mo" }
+};
+
+const BRAPI_HISTORY_RANGES = {
+  "7D": { range: "1mo", interval: "1d", slice: 7 },
+  "30D": { range: "1mo", interval: "1d" },
+  "6M": { range: "6mo", interval: "1d" },
+  "1A": { range: "1y", interval: "1d" },
+  "5A": { range: "5y", interval: "1wk" },
+  "10A": { range: "10y", interval: "1mo" }
+};
+
+const fmtHistoryLabel = (tsSeconds) =>
+  new Date(tsSeconds * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" });
+
+async function fetchRealAssetHistory(ticker, assetType, period, mode) {
+  // Ativos da B3: brapi primeiro (funciona direto do navegador quando há token)
+  const bcfg = BRAPI_HISTORY_RANGES[period];
+  if (B3_TYPES.includes(assetType) && bcfg) {
+    const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: bcfg.range, interval: bcfg.interval });
+    const hist = data?.results?.[0]?.historicalDataPrice;
+    if (Array.isArray(hist)) {
+      let points = hist
+        .filter((h) => typeof h.close === "number" && h.close > 0)
+        .map((h) => ({ ts: h.date, v: mode === "ajustada" && h.adjustedClose > 0 ? h.adjustedClose : h.close }))
+        .sort((a, b) => a.ts - b.ts);
+      if (bcfg.slice) points = points.slice(-bcfg.slice);
+      if (points.length >= 2) {
+        return { labels: points.map((p) => fmtHistoryLabel(p.ts)), series: points.map((p) => Number(p.v.toFixed(2))) };
+      }
+    }
+  }
+
+  const symbol = yahooSymbolFor(ticker, assetType);
+  const cfg = ASSET_HISTORY_RANGES[period];
+  if (!symbol || !cfg) return null;
+  const result = await fetchYahooChart(symbol, cfg.query);
+  if (!result) return null;
+
+  const timestamps = result.timestamp || [];
+  const closes = result.indicators?.quote?.[0]?.close || [];
+  const adj = result.indicators?.adjclose?.[0]?.adjclose || [];
+  const useAdj = mode === "ajustada" && adj.length === timestamps.length;
+
+  let points = timestamps
+    .map((ts, i) => ({ ts, v: useAdj ? adj[i] : closes[i] }))
+    .filter((p) => typeof p.v === "number" && p.v > 0);
+  if (cfg.slice) points = points.slice(-cfg.slice);
+  if (points.length < 2) return null;
+
+  return {
+    labels: points.map((p) =>
+      new Date(p.ts * 1000).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" })
+    ),
+    series: points.map((p) => Number(p.v.toFixed(2)))
+  };
+}
+
+function buildSimulatedAssetHistory(ticker, currentPrice, periodPct) {
   const pointsCount = 28;
   const startPrice = currentPrice / Math.max(0.2, 1 + periodPct / 100);
   const modeFactor = state.detailQuoteMode === "padrao" ? 0.94 : 1;
@@ -1933,6 +2387,23 @@ function renderAssetHistoryChart(ticker, currentPrice, periodPct) {
 
     const d = new Date(now.getTime() - (1 - t) * daysSpan * 86400000);
     labels.push(d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", year: "2-digit" }));
+  }
+
+  return { labels, series };
+}
+
+function drawAssetHistoryChart(labels, series, assetType) {
+  const ctx = document.getElementById("chart-asset-history");
+  if (!ctx || !window.Chart) return;
+
+  // Reaproveita o gráfico existente (bem mais leve que destruir e recriar)
+  const existing = state.charts.assetHist;
+  if (existing) {
+    existing.data.labels = labels;
+    existing.data.datasets[0].data = series;
+    existing.$assetType = assetType;
+    existing.update("none");
+    return;
   }
 
   state.charts.assetHist = new Chart(ctx, {
@@ -2006,7 +2477,9 @@ function renderSummaryAndPositions() {
   }
 
   // Slide 2: Lucro total + Ganho de Capital + Dividendos recebidos
-  const dividendsReceivedTotal = 0;
+  // Proventos realmente pagos (agenda × quantidade que você tinha na Data Com)
+  const receivedDivs = getReceivedDividends();
+  const dividendsReceivedTotal = receivedDivs.total;
   const totalProfitWithDivs = totalProfit + dividendsReceivedTotal;
   const lucroEl = document.getElementById("kpi-lucro");
   if (lucroEl) {
@@ -2026,11 +2499,11 @@ function renderSummaryAndPositions() {
   // Slide 3: Proventos recebidos (12M) + Total
   const prov12mEl = document.getElementById("kpi-proventos-12m");
   if (prov12mEl) {
-    prov12mEl.textContent = fmtBRL(annualDividendsEst);
+    prov12mEl.textContent = fmtBRL(receivedDivs.last12m);
   }
   const provTotEl = document.getElementById("kpi-proventos-total");
   if (provTotEl) {
-    provTotEl.textContent = fmtBRL(annualDividendsEst);
+    provTotEl.textContent = fmtBRL(receivedDivs.total);
   }
   const provMedEl = document.getElementById("kpi-proventos-media");
   if (provMedEl) {
@@ -2049,9 +2522,11 @@ function renderSummaryAndPositions() {
   }
   const rentEl = document.getElementById("kpi-rentabilidade");
   if (rentEl) {
-    const monthlyTimeWeighted = totalVarPct > 0 ? Math.min(totalVarPct, totalVarPct / Math.max(1, enriched.length)) : totalVarPct;
-    rentEl.textContent = `${monthlyTimeWeighted.toFixed(2).replace(".", ",")}% ${monthlyTimeWeighted >= 0 ? "↗" : "↘"}`;
-    rentEl.className = `dark-kpi-big ${monthlyTimeWeighted >= 0 ? "green" : "red"}`;
+    // Rentabilidade = variação de preço + proventos recebidos, sobre o valor investido
+    // (antes era uma fórmula sem sentido: variação dividida pelo número de ativos)
+    const rentabilidadePct = totalInvested > 0 ? (totalProfitWithDivs / totalInvested) * 100 : 0;
+    rentEl.textContent = `${rentabilidadePct.toFixed(2).replace(".", ",")}% ${rentabilidadePct >= 0 ? "↗" : "↘"}`;
+    rentEl.className = `dark-kpi-big ${rentabilidadePct >= 0 ? "green" : "red"}`;
   }
 
   renderCategoryCards(enriched, totalCurrent);
@@ -2061,14 +2536,36 @@ function renderSummaryAndPositions() {
   const provListEl = document.getElementById("proventos-list");
   if (provListEl) {
     const dividendPayers = enriched.filter((p) => p.estDividend > 0);
+    // Proventos já pagos aparecem primeiro (antes a aba só mostrava estimativas)
+    const receivedHtml = receivedDivs.items.length
+      ? `<h3 class="section-subtitle" style="margin:4px 0 8px;">Recebidos</h3>` +
+        [...receivedDivs.items]
+          .sort((a, b) => b.dataPgto.localeCompare(a.dataPgto))
+          .map(
+            (ev) => `
+              <div class="position-row">
+                <div class="pos-left">
+                  <strong>${escapeHtml(ev.ticker)}</strong>
+                  <span>${escapeHtml(ev.kind)} • pago em ${fmtShortDateBR(ev.dataPgto)} • ${fmtQty(ev.qty)} cotas</span>
+                </div>
+                <div class="pos-right">
+                  <strong class="var-up sensitive-val">${fmtBRL(ev.amountBRL)}</strong>
+                  <span>${fmtCurrency(ev.amount, ev.currency)}/cota</span>
+                </div>
+              </div>`
+          )
+          .join("") +
+        `<h3 class="section-subtitle" style="margin:14px 0 8px;">Estimativa anual</h3>`
+      : "";
     provListEl.innerHTML =
-      dividendPayers.length > 0
+      receivedHtml +
+      (dividendPayers.length > 0
         ? dividendPayers
             .map(
               (p) => `
               <div class="position-row">
                 <div class="pos-left">
-                  <strong>${p.ticker}</strong>
+                  <strong>${escapeHtml(p.ticker)}</strong>
                   <span>DY est. ${p.dy.toFixed(1).replace(".", ",")}% a.a.</span>
                 </div>
                 <div class="pos-right">
@@ -2078,7 +2575,7 @@ function renderSummaryAndPositions() {
               </div>`
             )
             .join("")
-        : `<p class="empty-state">Nenhum provento estimado para os ativos atuais.</p>`;
+        : `<p class="empty-state">Nenhum provento estimado para os ativos atuais.</p>`);
   }
 
   const analiseEl = document.getElementById("analise-content");
@@ -2090,11 +2587,13 @@ function renderSummaryAndPositions() {
       const topAsset = sortedByVal[0];
       const topWeight = totalCurrent > 0 ? (topAsset.currentTotal / totalCurrent) * 100 : 0;
       const portfolioDy = totalCurrent > 0 ? (annualDividendsEst / totalCurrent) * 100 : 0;
-      const realYieldVsIpca = state.macro.cdi - state.macro.ipca;
+      // Juro real pela equação de Fisher: (1 + CDI) / (1 + IPCA) - 1
+      const realYieldVsIpca = ((1 + state.macro.cdi / 100) / (1 + state.macro.ipca / 100) - 1) * 100;
+      const realYieldText = `${realYieldVsIpca >= 0 ? "+" : ""}${realYieldVsIpca.toFixed(2).replace(".", ",")}%`;
 
       analiseEl.innerHTML = `
         <div class="insight-card-item">
-          <h4>Maior posição: ${topAsset.ticker} (${topWeight.toFixed(1).replace(".", ",")}%)</h4>
+          <h4>Maior posição: ${escapeHtml(topAsset.ticker)} (${topWeight.toFixed(1).replace(".", ",")}%)</h4>
           <p>${topWeight > 35 ? "Atenção: concentração acima de 35% em um único ativo." : "Boa distribuição de peso entre os ativos da carteira."}</p>
         </div>
         <div class="insight-card-item">
@@ -2103,7 +2602,7 @@ function renderSummaryAndPositions() {
         </div>
         <div class="insight-card-item">
           <h4>Cenário Macro Vigente (SELIC ${fmtRate(state.macro.selic)} | IPCA ${fmtRate(state.macro.ipca)})</h4>
-          <p>Juro real implícito do CDI acima da inflação está em +${realYieldVsIpca.toFixed(2).replace(".", ",")}% ao ano.</p>
+          <p>Juro real implícito do CDI acima da inflação está em ${realYieldText} ao ano.</p>
         </div>
       `;
     }
@@ -2112,22 +2611,25 @@ function renderSummaryAndPositions() {
   renderMetasTab(enriched, totalCurrent);
 
   const lancListEl = document.getElementById("lancamentos-list");
-  document.getElementById("lancamentos-count").textContent = `${state.transactions.length} ordens`;
-  if (state.transactions.length === 0) {
+  const txCount = state.transactions.length;
+  document.getElementById("lancamentos-count").textContent = `${txCount} ${txCount === 1 ? "ordem" : "ordens"}`;
+  if (txCount === 0) {
     lancListEl.innerHTML = `<p class="empty-state">Nenhuma ordem registrada.</p>`;
   } else {
-    lancListEl.innerHTML = [...state.transactions]
-      .reverse()
-      .map(
-        (tx) => `
+    // Mais recentes primeiro, pela data da ordem (antes seguia a ordem aleatória do Firestore)
+    lancListEl.innerHTML = getSortedTransactions("desc")
+      .map((tx) => {
+        const txType = tx.type || getAssetInfo(tx.ticker).type;
+        const costsLabel = B3_TYPES.includes(txType) ? "Custos B3" : "Custos";
+        return `
         <div class="lancamento-row">
           <div class="pos-left">
-            <strong>${tx.op === "venda" ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg> Venda' : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="7" x2="7" y2="17"></line><polyline points="17 17 7 17 7 7"></polyline></svg> Compra'} • ${tx.ticker}</strong>
-            <span>${tx.date} • ${tx.qty} × ${fmtBRL(tx.price)} (Custos B3: ${fmtBRL(tx.costs)})</span>
+            <strong>${tx.op === "venda" ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg> Venda' : '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="7" x2="7" y2="17"></line><polyline points="17 17 7 17 7 7"></polyline></svg> Compra'} • ${escapeHtml(tx.ticker)}</strong>
+            <span>${fmtShortDateBR(tx.date)} • ${fmtQty(tx.qty)} × ${fmtAssetPrice(tx.price, txType)} (${costsLabel}: ${fmtAssetPrice(tx.costs, txType)})${tx.localOnly && firebaseReady ? " • só neste aparelho" : ""}</span>
           </div>
-          <button class="btn-dark-xs" onclick="window.__deleteTx('${tx.id}')">Excluir</button>
-        </div>`
-      )
+          <button type="button" class="btn-dark-xs" data-delete-tx="${escapeHtml(tx.id)}">Excluir</button>
+        </div>`;
+      })
       .join("");
   }
 
@@ -2226,14 +2728,12 @@ function buildMonthlyEvolutionSeries(positions, periodKey, typeFilter) {
       investedArr.push(Number(currentCost.toFixed(2)));
       gainArr.push(Number(currentGain.toFixed(2)));
     } else {
-      let cumCost = 0;
-      for (const tx of sortedTxs) {
-        if ((tx.date || "").slice(0, 7) <= ym) {
-          const gross = (Number(tx.qty) || 0) * (Number(tx.price) || 0) + (Number(tx.costs) || 0);
-          cumCost += tx.op === "venda" ? -gross : gross;
-        }
-      }
-      cumCost = Math.max(0, cumCost);
+      // Custo das posições abertas no fim do mês (mesma regra de preço médio da carteira,
+      // já convertido para R$). Antes a venda subtraía o valor vendido, e não o custo.
+      const monthEnd = `${ym}-31`;
+      const cumCost = getConsolidatedPositions(monthEnd)
+        .filter((p) => typeFilter === "TODOS" || p.type === typeFilter)
+        .reduce((acc, p) => acc + p.totalCost, 0);
       const progressRatio = (idx + 1) / allMonths.length;
       const estGain = Math.max(0, currentGain * Math.pow(progressRatio, 1.5));
       investedArr.push(Number(cumCost.toFixed(2)));
@@ -2261,13 +2761,41 @@ function updateDonutCallout(labels, values, totalSum, index) {
   box.classList.remove("hidden");
 }
 
+// Cria o gráfico na primeira vez e depois só atualiza os dados (destruir e recriar 5 gráficos
+// a cada snapshot/cotação deixava o app pesado, principalmente no celular)
+function upsertChart(key, canvas, config) {
+  const existing = state.charts[key];
+  if (existing && existing.canvas === canvas && existing.config.type === config.type) {
+    existing.data.labels = config.data.labels;
+    config.data.datasets.forEach((ds, i) => {
+      if (existing.data.datasets[i]) Object.assign(existing.data.datasets[i], ds);
+      else existing.data.datasets.push(ds);
+    });
+    existing.data.datasets.length = config.data.datasets.length;
+    existing.options = config.options;
+    existing.update("none");
+    return existing;
+  }
+  if (existing) existing.destroy();
+  state.charts[key] = new Chart(canvas, config);
+  return state.charts[key];
+}
+
+// Gráficos criados com a aba escondida nascem com largura 0: ao exibir a aba/tela, recalcula o tamanho
+function resizeVisibleCharts() {
+  setTimeout(() => {
+    Object.values(state.charts).forEach((chart) => {
+      if (chart?.canvas && chart.canvas.offsetParent !== null) chart.resize();
+    });
+  }, 30);
+}
+
 function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annualDividendsEst) {
   const ctxEvo = document.getElementById("chart-resumo-evolucao");
   if (ctxEvo && window.Chart) {
-    if (state.charts.resumoEvo) state.charts.resumoEvo.destroy();
     const evoData = buildMonthlyEvolutionSeries(positions, state.evoPeriod, state.evoTypeFilter);
 
-    state.charts.resumoEvo = new Chart(ctxEvo, {
+    upsertChart("resumoEvo", ctxEvo, {
       type: "bar",
       data: {
         labels: evoData.labels,
@@ -2359,10 +2887,9 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annua
 
   const ctxAloc = document.getElementById("chart-alocacao");
   if (ctxAloc && window.Chart) {
-    if (state.charts.aloc) state.charts.aloc.destroy();
     const hasData = donutValues.length > 0 && donutSum > 0;
 
-    state.charts.aloc = new Chart(ctxAloc, {
+    upsertChart("aloc", ctxAloc, {
       type: "doughnut",
       data: {
         labels: hasData ? donutLabels : ["Sem ativos"],
@@ -2410,7 +2937,7 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annua
               <div class="donut-legend-row" data-donut-idx="${idx}">
                 <div class="donut-legend-left">
                   <span class="donut-legend-swatch" style="background:${color}"></span>
-                  <span class="donut-legend-name">${lbl}</span>
+                  <span class="donut-legend-name">${escapeHtml(lbl)}</span>
                 </div>
                 <span class="donut-legend-pct">${pct.toFixed(2).replace(".", ",")}%</span>
               </div>
@@ -2430,8 +2957,7 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annua
 
   const ctxPat = document.getElementById("chart-patrimonio");
   if (ctxPat && window.Chart) {
-    if (state.charts.pat) state.charts.pat.destroy();
-    state.charts.pat = new Chart(ctxPat, {
+    upsertChart("pat", ctxPat, {
       type: "bar",
       data: {
         labels: ["Valor Aplicado", "Patrimônio Atual"],
@@ -2454,10 +2980,9 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annua
 
   const ctxProv = document.getElementById("chart-proventos");
   if (ctxProv && window.Chart) {
-    if (state.charts.prov) state.charts.prov.destroy();
     const monthlyAvg = Number((annualDividendsEst / 12).toFixed(2));
     const months = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-    state.charts.prov = new Chart(ctxProv, {
+    upsertChart("prov", ctxProv, {
       type: "bar",
       data: {
         labels: months,
@@ -2480,8 +3005,7 @@ function renderCharts(positions, totalCurrent, totalInvested, totalVarPct, annua
 
   const ctxRent = document.getElementById("chart-rentabilidade");
   if (ctxRent && window.Chart) {
-    if (state.charts.rent) state.charts.rent.destroy();
-    state.charts.rent = new Chart(ctxRent, {
+    upsertChart("rent", ctxRent, {
       type: "bar",
       data: {
         labels: ["Minha Carteira", "CDI (Anual)", "IPCA (12M)"],
@@ -2520,7 +3044,7 @@ function renderInsights(positions, totalCurrent) {
     const weight = totalCurrent > 0 ? (pos.currentTotal / totalCurrent) * 100 : 0;
     return `
       <div class="insight-card-item">
-        <h4>${pos.ticker} representa ${weight.toFixed(1).replace(".", ",")}% da carteira</h4>
+        <h4>${escapeHtml(pos.ticker)} representa ${weight.toFixed(1).replace(".", ",")}% da carteira</h4>
         <p>${weight > 35 ? "Concentração elevada neste papel. Avalie diversificar os próximos aportes." : "Participação equilibrada dentro da carteira ativa."}</p>
       </div>`;
   });
@@ -2612,6 +3136,16 @@ function formatNewsTimeAgo(dateStr) {
   return parsed.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
 }
 
+// Só permite links http/https vindos dos feeds (bloqueia "javascript:" e afins)
+function safeExternalUrl(url) {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "https:" || parsed.protocol === "http:" ? parsed.href : "#";
+  } catch (e) {
+    return "#";
+  }
+}
+
 function stripHtmlTags(raw) {
   if (!raw) return "";
   return String(raw)
@@ -2634,13 +3168,13 @@ function renderNewsListsUI() {
       .slice(0, 4)
       .map(
         (n) => `
-        <a href="${n.link}" target="_blank" rel="noopener noreferrer" class="news-item-link">
+        <a href="${escapeHtml(safeExternalUrl(n.link))}" target="_blank" rel="noopener noreferrer" class="news-item-link">
           <div class="news-item-top">
-            <span class="news-source-pill ${n.badgeClass}">${n.sourceLabel}</span>
-            <span class="news-time-label">${n.timeAgo}</span>
+            <span class="news-source-pill ${n.badgeClass}">${escapeHtml(n.sourceLabel)}</span>
+            <span class="news-time-label">${escapeHtml(n.timeAgo)}</span>
             <span class="news-ext-arrow">↗</span>
           </div>
-          <h4>${n.title}</h4>
+          <h4>${escapeHtml(n.title)}</h4>
         </a>`
       )
       .join("");
@@ -2661,14 +3195,14 @@ function renderNewsListsUI() {
     fullContainer.innerHTML = filtered
       .map(
         (n) => `
-        <a href="${n.link}" target="_blank" rel="noopener noreferrer" class="news-full-card">
+        <a href="${escapeHtml(safeExternalUrl(n.link))}" target="_blank" rel="noopener noreferrer" class="news-full-card">
           <div class="news-item-top">
-            <span class="news-source-pill ${n.badgeClass}">${n.sourceLabel}</span>
-            <span class="news-time-label">${n.timeAgo}</span>
+            <span class="news-source-pill ${n.badgeClass}">${escapeHtml(n.sourceLabel)}</span>
+            <span class="news-time-label">${escapeHtml(n.timeAgo)}</span>
             <span class="news-open-source-tag">Ler na fonte ↗</span>
           </div>
-          <h4 class="news-full-title">${n.title}</h4>
-          ${n.summary ? `<p class="news-full-summary">${n.summary}</p>` : ""}
+          <h4 class="news-full-title">${escapeHtml(n.title)}</h4>
+          ${n.summary ? `<p class="news-full-summary">${escapeHtml(n.summary)}</p>` : ""}
         </a>`
       )
       .join("");
@@ -2678,7 +3212,7 @@ function renderNewsListsUI() {
 async function fetchSingleSourceRss(srcCfg) {
   try {
     const endpoint = `https://api.rss2json.com/v1/api.json?rss_url=${encodeURIComponent(srcCfg.rssUrl)}`;
-    const res = await fetch(endpoint);
+    const res = await fetchWithTimeout(endpoint, {}, 8000);
     if (!res.ok) return [];
     const data = await res.json();
     if (!Array.isArray(data?.items)) return [];
@@ -2754,20 +3288,25 @@ function renderSearchResults(query) {
   const filtered = ASSET_CATALOG.filter(
     (a) => !q || a.ticker.includes(q) || a.name.toUpperCase().includes(q)
   );
+  if (filtered.length === 0) {
+    container.innerHTML = `<p class="empty-state">Nenhum ativo encontrado para "${escapeHtml(query.trim())}".</p>`;
+    return;
+  }
   container.innerHTML = filtered
-    .map(
-      (a) => `
-      <div class="position-row" style="cursor:pointer;" data-search-ticker="${a.ticker}">
+    .map((a) => {
+      const quote = getCurrentQuote(a.ticker);
+      return `
+      <div class="position-row" style="cursor:pointer;" data-search-ticker="${escapeHtml(a.ticker)}">
         <div class="pos-left">
-          <strong>${a.ticker}</strong>
-          <span>${a.name} • ${a.type}</span>
+          <strong>${escapeHtml(a.ticker)}</strong>
+          <span>${escapeHtml(a.name)} • ${escapeHtml(a.type)}</span>
         </div>
         <div class="pos-right">
-          <strong>${fmtBRL(a.price)}</strong>
-          <span class="${a.changePct >= 0 ? "var-up" : "var-down"}">${fmtPct(a.changePct)}</span>
+          <strong>${fmtAssetPrice(quote.price, a.type)}</strong>
+          <span class="${quote.changePct >= 0 ? "var-up" : "var-down"}">${fmtPct(quote.changePct)}</span>
         </div>
-      </div>`
-    )
+      </div>`;
+    })
     .join("");
 
   container.querySelectorAll("[data-search-ticker]").forEach((row) => {
@@ -2785,16 +3324,16 @@ const RANKING_COLUMNS_DEF = {
   pl:         { label: "P/L", infoKey: "pl", fmt: (a) => a.pl != null ? a.pl.toFixed(2).replace(".", ",") : "—" },
   pvp:        { label: "P/VP", infoKey: "pvp", fmt: (a) => a.pvp != null ? a.pvp.toFixed(2).replace(".", ",") : "—" },
   dy:         { label: "Dividend Yield", infoKey: "dy", fmt: (a) => `${(a.dy || 0).toFixed(2).replace(".", ",")} %` },
-  price:      { label: "Preço Atual", infoKey: "cotacao", fmt: (a) => fmtBRL(a.price) },
+  price:      { label: "Preço Atual", infoKey: "cotacao", fmt: (a) => fmtAssetPrice(a.price, a.type) },
   netMargin:  { label: "Margem Líquida", infoKey: "netMargin", fmt: (a) => a.netMargin != null ? `${a.netMargin.toFixed(2).replace(".", ",")} %` : "—" },
   sector:     { label: "Setor", fmt: (a) => a.sector || "—" },
   roe:        { label: "ROE", infoKey: "roe", fmt: (a) => a.roe != null ? `${a.roe.toFixed(2).replace(".", ",")} %` : "—" },
   revenueB:   { label: "Receita Líq. (12M)", infoKey: "revenueB", fmt: (a) => a.revenueB != null ? `R$ ${a.revenueB.toFixed(2).replace(".", ",")} B` : "—" },
   netProfitB: { label: "Lucro Líq. (12M)", infoKey: "netProfitB", fmt: (a) => a.netProfitB != null ? `R$ ${a.netProfitB.toFixed(2).replace(".", ",")} B` : "—" },
   cashB:      { label: "Caixa Disponível", infoKey: "cashB", fmt: (a) => a.cashB != null ? `R$ ${a.cashB.toFixed(2).replace(".", ",")} B` : "—" },
-  grahamPrice:{ label: "Preço Justo (Graham)", infoKey: "grahamPrice", fmt: (a) => a.grahamPrice > 0 ? fmtBRL(a.grahamPrice) : "—" },
+  grahamPrice:{ label: "Preço Justo (Graham)", infoKey: "grahamPrice", fmt: (a) => a.grahamPrice > 0 ? fmtAssetPrice(a.grahamPrice, a.type) : "—" },
   grahamUpside:{ label: "Desconto Graham", infoKey: "grahamUpside", fmt: (a) => a.grahamUpside != null ? `${a.grahamUpside >= 0 ? "+" : ""}${a.grahamUpside.toFixed(1).replace(".", ",")} %` : "—" },
-  bazinPrice: { label: "Preço Teto (Bazin 6%)", infoKey: "bazinPrice", fmt: (a) => a.bazinPrice > 0 ? fmtBRL(a.bazinPrice) : "—" },
+  bazinPrice: { label: "Preço Teto (Bazin 6%)", infoKey: "bazinPrice", fmt: (a) => a.bazinPrice > 0 ? fmtAssetPrice(a.bazinPrice, a.type) : "—" },
   bazinUpside:{ label: "Margem Bazin", infoKey: "bazinUpside", fmt: (a) => a.bazinUpside != null ? `${a.bazinUpside >= 0 ? "+" : ""}${a.bazinUpside.toFixed(1).replace(".", ",")} %` : "—" },
   bhScore:    { label: "Score Buy & Hold", infoKey: "bhScore", fmt: (a) => `${a.bhScore}/100` },
   change24h:  { label: "Variação 24h", fmt: (a) => fmtPct(a.changePct) },
@@ -3375,15 +3914,62 @@ function renderAll() {
   renderSummaryAndPositions();
 }
 
-function openAddAssetModal(defaultType = null) {
-  const today = new Date().toISOString().split("T")[0];
+function resizeImageToDataUrl(file, maxSize = 256, quality = 0.85) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, maxSize / Math.max(img.width, img.height));
+      const w = Math.max(1, Math.round(img.width * scale));
+      const h = Math.max(1, Math.round(img.height * scale));
+      const canvas = document.createElement("canvas");
+      canvas.width = w;
+      canvas.height = h;
+      canvas.getContext("2d").drawImage(img, 0, 0, w, h);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL("image/jpeg", quality));
+    };
+    img.onerror = (err) => {
+      URL.revokeObjectURL(url);
+      reject(err);
+    };
+    img.src = url;
+  });
+}
+
+const EYE_OPEN_SVG = '<path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle>';
+const EYE_CLOSED_SVG = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"></path><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>';
+
+function applyPrivacyMode(hidden) {
+  state.privacyHidden = !!hidden;
+  document.body.classList.toggle("privacy-blur", state.privacyHidden);
+  const eye = document.getElementById("eye-icon");
+  if (eye) eye.innerHTML = state.privacyHidden ? EYE_CLOSED_SVG : EYE_OPEN_SVG;
+}
+
+function setOperationType(op) {
+  state.operationType = op === "venda" ? "venda" : "compra";
+  document.querySelectorAll("[data-op]").forEach((b) => {
+    b.classList.toggle("active", b.getAttribute("data-op") === state.operationType);
+  });
+  syncAssetModalCurrencyLabels();
+}
+
+function closeAddAssetModal() {
+  document.getElementById("add-asset-modal").classList.add("hidden");
+  document.getElementById("ticker-suggestions")?.classList.add("hidden");
+}
+
+function openAddAssetModal(defaultType = null, defaultOp = "compra") {
   document.getElementById("add-asset-form").reset();
-  if (defaultType) {
+  if (defaultType && document.querySelector(`#asset-type option[value="${CSS.escape(defaultType)}"]`)) {
     document.getElementById("asset-type").value = defaultType;
   }
-  document.getElementById("asset-date").value = today;
+  setOperationType(defaultOp);
+  document.getElementById("asset-date").value = localISODate();
+  document.getElementById("asset-date").max = localISODate();
   document.getElementById("asset-costs").value = "0.00";
-  document.getElementById("modal-total-value").textContent = "R$ 0,00";
+  recalculateModalTotals(false);
   document.getElementById("historical-price-badge").classList.add("hidden");
   document.getElementById("add-asset-modal").classList.remove("hidden");
 }
@@ -3423,7 +4009,14 @@ function initEventListeners() {
   });
 
   const handleLogout = async () => {
-    if (firebaseReady && auth) await signOut(auth);
+    if (!window.confirm("Deseja sair da sua conta neste aparelho?")) return;
+    if (firebaseReady && auth) {
+      await signOut(auth);
+    } else {
+      stopCloudListeners();
+      resetUserState();
+      renderAll();
+    }
   };
   document.getElementById("btn-logout-desktop")?.addEventListener("click", handleLogout);
   document.getElementById("btn-logout-mobile")?.addEventListener("click", handleLogout);
@@ -3454,16 +4047,24 @@ function initEventListeners() {
     switchActiveView("menu");
   });
 
-  document.getElementById("account-photo-input")?.addEventListener("change", (e) => {
+  document.getElementById("account-photo-input")?.addEventListener("change", async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      state.profile.photo = reader.result;
+    if (!file.type.startsWith("image/")) {
+      showToast("Escolha um arquivo de imagem.");
+      return;
+    }
+    try {
+      // Reduz a foto antes de salvar: uma foto de celular (vários MB) estourava o limite
+      // de 1 MB do documento no Firestore e o perfil deixava de sincronizar.
+      state.profile.photo = await resizeImageToDataUrl(file, 256, 0.85);
       await saveUserProfile();
       showToast("Foto de perfil atualizada!");
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      console.error("Erro ao processar a foto:", err);
+      showToast("Não foi possível usar essa imagem.");
+    }
   });
 
   document.getElementById("btn-save-account-data")?.addEventListener("click", async () => {
@@ -3702,6 +4303,7 @@ function initEventListeners() {
       tabBtn.classList.add("active");
       document.querySelectorAll(".tab-pane").forEach((pane) => pane.classList.remove("active"));
       document.getElementById(`tab-${target}`)?.classList.add("active");
+      resizeVisibleCharts();
     });
   });
 
@@ -3768,6 +4370,7 @@ function initEventListeners() {
       document.querySelectorAll(".tab-pane").forEach((pane) => {
         pane.classList.toggle("active", pane.id === `tab-${targetTab}`);
       });
+      resizeVisibleCharts();
     });
   });
 
@@ -3782,6 +4385,7 @@ function initEventListeners() {
       btn.classList.add("active");
       document.querySelectorAll(".detail-tab-pane").forEach((p) => p.classList.remove("active"));
       document.getElementById(`dtab-${target}`)?.classList.add("active");
+      resizeVisibleCharts();
     });
   });
 
@@ -3818,31 +4422,52 @@ function initEventListeners() {
       state.favorites.push(t);
       showToast(`${t} adicionado aos favoritos`);
     }
-    localStorage.setItem(getStorageKey("favs"), JSON.stringify(state.favorites));
+    safeLocalSet(getStorageKey("favs"), JSON.stringify(state.favorites));
+    // Atualiza o coração na hora; a nuvem sincroniza em segundo plano
+    renderAssetDetailView();
     if (firebaseReady && db && state.user?.uid) {
-      try {
-        await setDoc(doc(db, "users", state.user.uid), { favorites: state.favorites, updatedAt: serverTimestamp() }, { merge: true });
-      } catch (e) {
+      setDoc(doc(db, "users", state.user.uid), { favorites: state.favorites, updatedAt: serverTimestamp() }, { merge: true }).catch((e) => {
         console.error("Erro ao sincronizar favoritos:", e);
         showToast("Favorito salvo só localmente (erro Firebase: " + (e.code || "permissão") + ")");
-      }
+      });
     }
-    renderAssetDetailView();
   });
 
   document.getElementById("btn-toggle-privacy").addEventListener("click", () => {
-    state.privacyHidden = !state.privacyHidden;
-    document.body.classList.toggle("privacy-blur", state.privacyHidden);
+    applyPrivacyMode(!state.privacyHidden);
+    safeLocalSet("investe_privacy_hidden", state.privacyHidden ? "1" : "0");
+  });
+  // Modo privacidade lembrado entre sessões
+  applyPrivacyMode(localStorage.getItem("investe_privacy_hidden") === "1");
+
+  document.getElementById("portfolio-select").addEventListener("change", (e) => {
+    selectPortfolio(e.target.value);
   });
 
-  document.getElementById("portfolio-select").addEventListener("change", async (e) => {
-    state.activePortfolioId = e.target.value;
-    localStorage.setItem(getStorageKey("active_pid"), state.activePortfolioId);
-    if (firebaseReady && db && state.user?.uid) {
-      setDoc(doc(db, "users", state.user.uid), { activePortfolioId: state.activePortfolioId, updatedAt: serverTimestamp() }, { merge: true }).catch(() => {});
+  // Botões gerados dinamicamente (delegação: um único listener, sem onclick inline)
+  document.addEventListener("click", (e) => {
+    const delBtn = e.target.closest("[data-delete-tx]");
+    if (delBtn) {
+      deleteTransactionById(delBtn.getAttribute("data-delete-tx"));
+      return;
     }
-    await loadPortfolioTransactions();
-    await refreshLiveQuotes(false);
+    const selBtn = e.target.closest("[data-select-portfolio]");
+    if (selBtn) {
+      selectPortfolio(selBtn.getAttribute("data-select-portfolio"));
+    }
+  });
+
+  // Fecha janelas tocando fora delas ou com a tecla Esc
+  ["add-asset-modal", "ranking-modal"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("click", (e) => {
+      if (e.target.id === id) e.target.classList.add("hidden");
+    });
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    ["add-asset-modal", "insights-report-modal", "ranking-modal", "indicator-info-modal"].forEach((id) => {
+      document.getElementById(id)?.classList.add("hidden");
+    });
   });
 
   document.getElementById("btn-refresh-quotes").addEventListener("click", () => refreshLiveQuotes(true));
@@ -3885,15 +4510,21 @@ function initEventListeners() {
 
   document.getElementById("btn-open-add-modal").addEventListener("click", () => openAddAssetModal());
   document.getElementById("btn-add-from-carteira").addEventListener("click", () => openAddAssetModal());
-  document.getElementById("btn-close-add-modal").addEventListener("click", () => {
-    document.getElementById("add-asset-modal").classList.add("hidden");
-  });
+  document.getElementById("btn-close-add-modal").addEventListener("click", closeAddAssetModal);
+
+  // Tipo "BDRs" existe no catálogo, mas não estava na lista do formulário: ao escolher um BDR
+  // na sugestão o campo ficava vazio e a ordem era salva sem tipo.
+  const assetTypeSelect = document.getElementById("asset-type");
+  if (assetTypeSelect && !assetTypeSelect.querySelector('option[value="BDRs"]')) {
+    const opt = document.createElement("option");
+    opt.value = "BDRs";
+    opt.textContent = "BDRs";
+    assetTypeSelect.appendChild(opt);
+  }
 
   document.querySelectorAll("[data-op]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll("[data-op]").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
-      state.operationType = btn.getAttribute("data-op");
+      setOperationType(btn.getAttribute("data-op"));
       recalculateModalTotals(false);
     });
   });
@@ -3916,19 +4547,22 @@ function initEventListeners() {
     suggestionsBox.innerHTML = matches
       .map(
         (m) => `
-        <div class="suggestion-item" data-pick-ticker="${m.ticker}" data-pick-type="${m.type}">
-          <span><strong>${m.ticker}</strong> • ${m.name}</span>
-          <span class="muted-sub">${m.type}</span>
+        <div class="suggestion-item" data-pick-ticker="${escapeHtml(m.ticker)}" data-pick-type="${escapeHtml(m.type)}">
+          <span><strong>${escapeHtml(m.ticker)}</strong> • ${escapeHtml(m.name)}</span>
+          <span class="muted-sub">${escapeHtml(m.type)}</span>
         </div>`
       )
       .join("");
     suggestionsBox.classList.remove("hidden");
 
     suggestionsBox.querySelectorAll(".suggestion-item").forEach((item) => {
+      // mousedown dispara antes do blur do campo: evita buscar o preço duas vezes
+      item.addEventListener("mousedown", (ev) => ev.preventDefault());
       item.addEventListener("click", () => {
         tickerInput.value = item.getAttribute("data-pick-ticker");
         document.getElementById("asset-type").value = item.getAttribute("data-pick-type");
         suggestionsBox.classList.add("hidden");
+        syncAssetModalCurrencyLabels();
         handleTickerOrDateChange();
       });
     });
@@ -3936,11 +4570,20 @@ function initEventListeners() {
 
   tickerInput.addEventListener("blur", () => {
     setTimeout(() => suggestionsBox.classList.add("hidden"), 180);
+    // Se o ticker é conhecido, ajusta o tipo automaticamente
+    const known = ASSET_CATALOG.find((a) => a.ticker === tickerInput.value.trim().toUpperCase());
+    if (known && document.querySelector(`#asset-type option[value="${CSS.escape(known.type)}"]`)) {
+      document.getElementById("asset-type").value = known.type;
+      syncAssetModalCurrencyLabels();
+    }
     handleTickerOrDateChange();
   });
 
   document.getElementById("asset-date").addEventListener("change", handleTickerOrDateChange);
-  document.getElementById("asset-type").addEventListener("change", () => recalculateModalTotals(true));
+  document.getElementById("asset-type").addEventListener("change", () => {
+    syncAssetModalCurrencyLabels();
+    recalculateModalTotals(true);
+  });
   document.getElementById("asset-qty").addEventListener("input", () => recalculateModalTotals(true));
   document.getElementById("asset-price").addEventListener("input", () => recalculateModalTotals(true));
   document.getElementById("asset-costs").addEventListener("input", () => recalculateModalTotals(false));
@@ -3954,39 +4597,65 @@ function initEventListeners() {
     const price = parseFloat(document.getElementById("asset-price").value) || 0;
     const costs = parseFloat(document.getElementById("asset-costs").value) || 0;
 
-    if (!ticker || qty <= 0 || price <= 0) {
-      showToast("Preencha ticker, quantidade e preço válidos.");
+    if (!ticker || !/^[A-Z0-9.+\-]{1,20}$/.test(ticker)) {
+      showToast("Informe um ticker válido (ex.: PETR4, MXRF11, AAPL).");
+      return;
+    }
+    if (!type) {
+      showToast("Escolha o tipo de ativo.");
+      return;
+    }
+    if (!date || date > localISODate()) {
+      showToast("Informe uma data válida (não pode ser no futuro).");
+      return;
+    }
+    if (qty <= 0 || price <= 0 || costs < 0) {
+      showToast("Preencha quantidade e preço válidos.");
       return;
     }
 
-    await saveTransaction({
-      op: state.operationType,
-      type,
-      ticker,
-      date,
-      qty,
-      price,
-      costs
-    });
+    // Venda: não permite vender mais do que você tinha na data da venda
+    if (state.operationType === "venda") {
+      const heldAtDate = getHeldQty(ticker, date);
+      if (heldAtDate <= 0) {
+        showToast(`Você não possui ${ticker} nesta carteira na data ${fmtShortDateBR(date)}.`);
+        return;
+      }
+      if (qty > heldAtDate + 1e-9) {
+        showToast(`Quantidade maior que a posição (${fmtQty(heldAtDate)} em ${fmtShortDateBR(date)}).`);
+        return;
+      }
+    }
 
-    document.getElementById("add-asset-modal").classList.add("hidden");
+    const tx = { op: state.operationType, type, ticker, date, qty, price, costs };
+    // Ativos em dólar guardam o câmbio do momento para o custo em R$ ficar fiel
+    if (isUsdType(type)) tx.fxRate = state.dollar.price;
+
+    await saveTransaction(tx);
+
+    closeAddAssetModal();
     showToast(`${state.operationType === "compra" ? "Compra" : "Venda"} de ${ticker} registrada!`);
-    await refreshLiveQuotes(false);
+    refreshLiveQuotes(false);
   });
 
   document.getElementById("btn-save-metas").addEventListener("click", async () => {
+    const newGoals = { ...state.allocationGoals };
     document.querySelectorAll(".meta-pct-input").forEach((inp) => {
       const cls = inp.getAttribute("data-meta-class");
-      state.allocationGoals[cls] = Number(inp.value) || 0;
+      newGoals[cls] = Math.min(100, Math.max(0, Number(inp.value) || 0));
     });
-    localStorage.setItem(getStorageKey("goals"), JSON.stringify(state.allocationGoals));
+    const totalPct = Object.keys(DEFAULT_GOALS).reduce((acc, k) => acc + (Number(newGoals[k]) || 0), 0);
+    if (Math.abs(totalPct - 100) > 0.01) {
+      showToast(`A soma das metas precisa ser 100% (está em ${String(Math.round(totalPct * 100) / 100).replace(".", ",")}%).`);
+      return;
+    }
+    state.allocationGoals = newGoals;
+    safeLocalSet(getStorageKey("goals"), JSON.stringify(state.allocationGoals));
     if (firebaseReady && db && state.user?.uid) {
-      try {
-        await setDoc(doc(db, "users", state.user.uid), { allocationGoals: state.allocationGoals, updatedAt: serverTimestamp() }, { merge: true });
-      } catch (e) {
+      setDoc(doc(db, "users", state.user.uid), { allocationGoals: state.allocationGoals, updatedAt: serverTimestamp() }, { merge: true }).catch((e) => {
         console.error("Erro ao salvar metas:", e);
         showToast("Metas salvas só localmente (erro Firebase: " + (e.code || "permissão") + ")");
-      }
+      });
     }
     renderAll();
     showToast("Metas de alocação salvas!");
@@ -3994,21 +4663,27 @@ function initEventListeners() {
 
   document.getElementById("btn-create-portfolio").addEventListener("click", async () => {
     const inp = document.getElementById("new-portfolio-name");
-    const name = inp.value.trim().toUpperCase();
-    if (!name) return;
+    const name = inp.value.trim().toUpperCase().slice(0, 30);
+    if (!name) {
+      showToast("Digite um nome para a carteira.");
+      return;
+    }
+    if (state.portfolios.some((p) => p.name === name)) {
+      showToast(`Já existe uma carteira chamada ${name}.`);
+      return;
+    }
     const newId = `cart_${Date.now()}`;
     state.portfolios.push({ id: newId, name });
     state.activePortfolioId = newId;
     inp.value = "";
-    localStorage.setItem(getStorageKey("portfolios"), JSON.stringify(state.portfolios));
-    localStorage.setItem(getStorageKey("active_pid"), newId);
+    safeLocalSet(getStorageKey("portfolios"), JSON.stringify(state.portfolios));
+    safeLocalSet(getStorageKey("active_pid"), newId);
     if (firebaseReady && db && state.user?.uid) {
-      try {
-        await setDoc(doc(db, "users", state.user.uid), { portfolios: state.portfolios, activePortfolioId: newId, updatedAt: serverTimestamp() }, { merge: true });
-      } catch (e) {
+      // Sem await: sem internet, o botão não fica travado esperando o servidor
+      setDoc(doc(db, "users", state.user.uid), { portfolios: state.portfolios, activePortfolioId: newId, updatedAt: serverTimestamp() }, { merge: true }).catch((e) => {
         console.error("Erro ao criar carteira na nuvem:", e);
         showToast("Carteira salva só localmente (erro Firebase: " + (e.code || "permissão") + ")");
-      }
+      });
     }
     await loadPortfolioTransactions();
     renderAll();
@@ -4031,44 +4706,38 @@ function hydrateCachedSessionInstant() {
       email: localStorage.getItem("investe_last_email") || ""
     };
 
-    const savedProfile = localStorage.getItem(`investe_${lastUid}_profile`);
-    if (savedProfile) {
-      const p = JSON.parse(savedProfile);
-      state.profile = { ...state.profile, ...p, prefs: { ...state.profile.prefs, ...(p.prefs || {}) } };
-    }
-    const savedPortfolios = localStorage.getItem(`investe_${lastUid}_portfolios`);
-    if (savedPortfolios) {
-      const parsedPort = JSON.parse(savedPortfolios);
-      if (Array.isArray(parsedPort) && parsedPort.length > 0) state.portfolios = parsedPort;
-    }
-    const savedGoals = localStorage.getItem(`investe_${lastUid}_goals`);
-    if (savedGoals) state.allocationGoals = { ...DEFAULT_GOALS, ...JSON.parse(savedGoals) };
-    const savedFavs = localStorage.getItem(`investe_${lastUid}_favs`);
-    if (savedFavs) state.favorites = JSON.parse(savedFavs);
-
-    const savedActivePid = localStorage.getItem(`investe_${lastUid}_active_pid`);
-    if (savedActivePid && state.portfolios.some((p) => p.id === savedActivePid)) {
-      state.activePortfolioId = savedActivePid;
-    } else if (!state.portfolios.some((p) => p.id === state.activePortfolioId)) {
-      state.activePortfolioId = state.portfolios[0].id;
-    }
-    const rawTx = localStorage.getItem(`investe_${lastUid}_tx_${state.activePortfolioId}`);
-    if (rawTx) state.transactions = JSON.parse(rawTx);
+    applyCachedUserData();
+    state.transactions = readLocalJSON(getStorageKey(`tx_${state.activePortfolioId}`), []);
 
     document.getElementById("auth-screen").classList.add("hidden");
     document.getElementById("app-shell").classList.remove("hidden");
     loadInsightsPreferences();
     syncProfileUI();
     renderAll();
-  } catch (e) {}
+  } catch (e) {
+    console.warn("Não foi possível restaurar a sessão em cache:", e);
+  }
 }
 
+// Ao voltar para o app: só atualiza as cotações (os listeners do Firestore já estão ativos;
+// antes eles eram recriados a cada troca de aba, gerando leituras repetidas)
+let lastVisibleRefresh = 0;
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && state.user?.uid && firebaseReady && db) {
-    loadUserData();
+  if (document.visibilityState !== "visible" || !state.user?.uid) return;
+  if (firebaseReady && db && !unsubscribeUserDoc) loadUserData();
+  if (Date.now() - lastVisibleRefresh > 60000) {
+    lastVisibleRefresh = Date.now();
     refreshLiveQuotes(false);
   }
 });
+
+// Atualização automática das cotações a cada 5 minutos enquanto o app está aberto e visível
+setInterval(() => {
+  if (document.visibilityState === "visible" && state.user?.uid) {
+    lastVisibleRefresh = Date.now();
+    refreshLiveQuotes(false);
+  }
+}, 5 * 60 * 1000);
 
 async function bootApp() {
   loadInsightsPreferences();
@@ -4076,8 +4745,15 @@ async function bootApp() {
   initInsightsEngine();
   hydrateCachedSessionInstant();
   renderNewsAndSearch();
-  fetchMacroRates();
-  fetchMarketIndicesData();
+  if (state.user?.uid) {
+    // Sessão em cache: já busca cotações enquanto o login confirma (e no modo sem Firebase,
+    // que antes nunca atualizava as cotações ao abrir)
+    lastVisibleRefresh = Date.now();
+    refreshLiveQuotes(false);
+  } else {
+    fetchMacroRates();
+    fetchMarketIndicesData();
+  }
 
   if (firebaseReady && auth) {
     getRedirectResult(auth).catch((err) => {
@@ -4086,6 +4762,11 @@ async function bootApp() {
 
     onAuthStateChanged(auth, async (user) => {
       if (user) {
+        const switchedAccount = state.user?.uid && state.user.uid !== user.uid;
+        if (switchedAccount) {
+          stopCloudListeners();
+          resetUserState();
+        }
         state.user = user;
         try {
           localStorage.setItem("investe_logged_in", "1");
@@ -4093,6 +4774,8 @@ async function bootApp() {
           if (user.email) localStorage.setItem("investe_last_email", user.email);
         } catch (e) {}
         document.documentElement.classList.add("is-authenticated");
+        // Preferências de insights são por usuário (antes ficavam presas em "guest")
+        loadInsightsPreferences();
 
         if (user.displayName && state.profile.name === "Investidor") {
           state.profile.name = user.displayName.split(" ")[0];
@@ -4103,10 +4786,13 @@ async function bootApp() {
         document.getElementById("auth-screen").classList.add("hidden");
         document.getElementById("app-shell").classList.remove("hidden");
         await loadUserData();
+        lastVisibleRefresh = Date.now();
         await refreshLiveQuotes(false);
       } else {
         stopCloudListeners();
         state.user = null;
+        resetUserState();
+        renderAll();
         try {
           localStorage.removeItem("investe_logged_in");
           localStorage.removeItem("investe_last_uid");
@@ -4122,7 +4808,8 @@ async function bootApp() {
   }
 }
 
-bootApp();
+// bootApp() agora é chamado no FIM do arquivo: antes rodava aqui, antes de
+// MARKET_INDICES_CATALOG / DEFAULT_TARGET_PRICES existirem, e a primeira carga dos índices falhava.
 
 
 /* =====================================================================
@@ -4411,31 +5098,49 @@ function buildSparklineSvg(values, isPositive, height = 42, showDashedRef = fals
 
 async function fetchMarketIndicesData() {
   const keys = Object.keys(MARKET_INDICES_CATALOG);
+  const cleanSeries = (result) =>
+    (result?.indicators?.quote?.[0]?.close || []).filter((n) => typeof n === "number" && n > 0);
+
   await Promise.allSettled(
     keys.map(async (k) => {
       const item = MARKET_INDICES_CATALOG[k];
       try {
-        const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(item.yahooSymbol)}?interval=1d&range=1mo`;
-        const proxyUrl = `https://api.allorigins.win/raw?url=${encodeURIComponent(yahooUrl)}`;
-        const res = await fetch(proxyUrl);
-        if (!res.ok) return;
-        const json = await res.json();
-        const result = json?.chart?.result?.[0];
-        const meta = result?.meta;
-        const closes = (result?.indicators?.quote?.[0]?.close || []).filter((n) => typeof n === "number" && n > 0);
+        // Diário (1 ano) e intradiário (hoje) em paralelo
+        const [daily, intraday] = await Promise.all([
+          fetchYahooChart(item.yahooSymbol, "interval=1d&range=1y"),
+          fetchYahooChart(item.yahooSymbol, "interval=15m&range=1d")
+        ]);
+
+        const meta = intraday?.meta || daily?.meta;
         if (meta && typeof meta.regularMarketPrice === "number" && meta.regularMarketPrice > 0) {
-          const prev = meta.chartPreviousClose || meta.previousClose || item.prevClose;
+          // previousClose = fechamento de ontem (chartPreviousClose do gráfico de 1 ano é de 1 ano atrás)
+          const prev = intraday?.meta?.chartPreviousClose || meta.previousClose || item.prevClose;
           const pct = prev > 0 ? ((meta.regularMarketPrice - prev) / prev) * 100 : item.changePct;
           item.points = meta.regularMarketPrice;
           item.prevClose = prev;
-          item.open = meta.regularMarketOpen || prev;
+          item.changePct = Number(pct.toFixed(2));
           item.high = meta.regularMarketDayHigh || meta.regularMarketPrice;
           item.low = meta.regularMarketDayLow || meta.regularMarketPrice;
-          item.changePct = Number(pct.toFixed(2));
-          if (closes.length >= 5) {
-            item.series["1M"] = closes.slice(-12);
-            item.series["7D"] = closes.slice(-7);
+          item.isLive = true;
+        }
+
+        const intradayCloses = cleanSeries(intraday);
+        if (intradayCloses.length >= 2) {
+          item.series["1D"] = intradayCloses;
+          const opens = (intraday?.indicators?.quote?.[0]?.open || []).filter((n) => typeof n === "number" && n > 0);
+          item.open = opens[0] || item.open;
+        }
+
+        const dailyCloses = cleanSeries(daily);
+        if (dailyCloses.length >= 5) {
+          item.series["7D"] = dailyCloses.slice(-7);
+          item.series["1M"] = dailyCloses.slice(-22);
+          // 12M: um ponto a cada ~21 pregões + o último
+          const monthly = dailyCloses.filter((_, i) => i % 21 === 0);
+          if (monthly[monthly.length - 1] !== dailyCloses[dailyCloses.length - 1]) {
+            monthly.push(dailyCloses[dailyCloses.length - 1]);
           }
+          item.series["12M"] = monthly;
         }
       } catch (e) {}
     })
@@ -4471,8 +5176,7 @@ function getTargetRowsData() {
     .map((ticker) => {
       const cat = ASSET_CATALOG.find((a) => a.ticker === ticker);
       if (!cat) return null;
-      const live = state.liveQuotes[ticker];
-      const currentPrice = live?.price || cat.price;
+      const currentPrice = getCurrentQuote(ticker).price || cat.price;
       const customTarget = state.customTargetPrices[ticker];
       const defaultTarget = DEFAULT_TARGET_PRICES[ticker] || Number((currentPrice * 1.12).toFixed(2));
       const targetPrice = typeof customTarget === "number" && customTarget > 0 ? customTarget : defaultTarget;
@@ -4498,6 +5202,7 @@ function getTargetRowsData() {
         upsidePct,
         signal,
         signalClass,
+        type: cat.type,
         inPortfolio: portfolioTickers.has(ticker)
       };
     })
@@ -4550,7 +5255,7 @@ function renderTargetRowHTML(row) {
         <span class="ins-target-logo" style="background:${row.color}">${row.badge}</span>
         <div>
           <div class="ins-target-ticker">${row.ticker}</div>
-          <div class="ins-target-price-sub">Alvo ${fmtBRL(row.targetPrice)} · Atual ${fmtBRL(row.currentPrice)}</div>
+          <div class="ins-target-price-sub">Alvo ${fmtAssetPrice(row.targetPrice, row.type)} · Atual ${fmtAssetPrice(row.currentPrice, row.type)}</div>
         </div>
       </div>
       <div class="ins-target-actions">
@@ -4574,17 +5279,25 @@ function bindTargetRowEvents(container) {
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       const ticker = btn.getAttribute("data-edit-target");
+      const tickerType = getAssetInfo(ticker).type;
+      const currencyLabel = isUsdType(tickerType) ? "US$" : "R$";
       const currentTarget = state.customTargetPrices[ticker] || DEFAULT_TARGET_PRICES[ticker] || 0;
-      const input = window.prompt(`Definir novo preço alvo (R$) para ${ticker}:`, currentTarget ? currentTarget.toFixed(2) : "");
+      const input = window.prompt(
+        `Definir novo preço alvo (${currencyLabel}) para ${ticker}:`,
+        currentTarget ? currentTarget.toFixed(2).replace(".", ",") : ""
+      );
       if (input !== null) {
-        const parsed = parseFloat(input.replace(",", "."));
-        if (!isNaN(parsed) && parsed > 0) {
+        // Aceita "1.234,56", "1234,56" e "1234.56" (antes "1.234,56" virava 1,23)
+        const parsed = parsePtNumber(input);
+        if (parsed > 0) {
           state.customTargetPrices[ticker] = Number(parsed.toFixed(2));
           saveInsightsPreferences();
           renderInsightsHub();
           renderAllTargetsView();
           evaluateInsightsPushTriggers();
-          showToast(`Preço alvo de ${ticker} atualizado para ${fmtBRL(parsed)}`);
+          showToast(`Preço alvo de ${ticker} atualizado para ${fmtAssetPrice(parsed, tickerType)}`);
+        } else {
+          showToast("Valor inválido para o preço alvo.");
         }
       }
     });
@@ -4763,8 +5476,8 @@ async function sendNativeMobileNotification(title, body, tag = "investe-alert") 
         if (reg && reg.showNotification) {
           await reg.showNotification(title, {
             body,
-            icon: "https://ui-avatars.com/api/?name=IN&background=181a20&color=fff&size=192",
-            badge: "https://ui-avatars.com/api/?name=IN&background=181a20&color=fff&size=96",
+            icon: "./icons/icon-192x192.png",
+            badge: "./icons/favicon-32x32.png",
             tag,
             renotify: true,
             vibrate: [180, 90, 180],
@@ -4795,7 +5508,7 @@ function openWeeklyPortfolioReportModal() {
   const portfolioName = state.portfolios.find((p) => p.id === state.activePortfolioId)?.name || "Carteira";
   const topAsset = [...positions].sort((a, b) => b.currentTotal - a.currentTotal)[0];
 
-  const todayISO = new Date().toISOString().slice(0, 10);
+  const todayISO = localISODate();
   const myTickers = new Set(positions.map((p) => p.ticker));
   const upcomingDivs = DIVIDEND_AGENDA_EVENTS.filter((ev) => myTickers.has(ev.ticker) && ev.dataPgto >= todayISO).slice(0, 4);
 
@@ -4876,8 +5589,20 @@ function evaluateInsightsPushTriggers() {
   const now = new Date();
   const dayOfWeek = now.getDay(); // 1 = Segunda-feira
   const hour = now.getHours();
-  const todayISO = now.toISOString().slice(0, 10);
+  const todayISO = localISODate(now); // data local (UTC virava o dia seguinte após as 21h)
   let dirty = false;
+
+  // Limpa chaves de notificação de dias anteriores para o armazenamento não crescer para sempre
+  for (const bucket of ["targetSignalKeys", "indexAlertKeys"]) {
+    const map = state.lastNotifiedState[bucket] || {};
+    for (const key of Object.keys(map)) {
+      if (!key.endsWith(todayISO)) {
+        delete map[key];
+        dirty = true;
+      }
+    }
+    state.lastNotifiedState[bucket] = map;
+  }
 
   // 1) Relatório semanal toda segunda-feira às 14h
   if (state.insightsPrefs.weeklyReport && dayOfWeek === 1 && hour >= 14) {
@@ -4893,7 +5618,7 @@ function evaluateInsightsPushTriggers() {
   }
 
   // 2) Fechamento do mercado no fim de cada pregão (dias úteis >= 18h)
-  if (state.insightsPrefs.marketClose && dayOfWeek >= 1 && dayOfWeek <= 5 && hour >= 18) {
+  if (state.insightsPrefs.marketClose && dayOfWeek >= 1 && dayOfWeek <= 5 && hour >= 18 && MARKET_INDICES_CATALOG.IBOV.isLive) {
     if (state.lastNotifiedState.marketCloseBRKey !== todayISO) {
       state.lastNotifiedState.marketCloseBRKey = todayISO;
       dirty = true;
@@ -4919,7 +5644,7 @@ function evaluateInsightsPushTriggers() {
         if (Math.abs(diffPct) >= 0.5) {
           sendNativeMobileNotification(
             `${pos.ticker} oscilou ${diffPct >= 0 ? "+" : ""}${diffPct.toFixed(2).replace(".", ",")}%`,
-            `Cotação atualizada: ${fmtBRL(currentPrice)} (anterior ${fmtBRL(prevPrice)}).`,
+            `Cotação atualizada: ${fmtAssetPrice(currentPrice, pos.type)} (anterior ${fmtAssetPrice(prevPrice, pos.type)}).`,
             `var-${pos.ticker}`
           );
         }
@@ -4960,12 +5685,30 @@ function evaluateInsightsPushTriggers() {
           dirty = true;
           sendNativeMobileNotification(
             `Sinal de ${row.signal.toUpperCase()} · ${row.ticker}`,
-            `${row.ticker} está em ${fmtBRL(row.currentPrice)} frente ao preço alvo de ${fmtBRL(row.targetPrice)}.`,
+            `${row.ticker} está em ${fmtAssetPrice(row.currentPrice, row.type)} frente ao preço alvo de ${fmtAssetPrice(row.targetPrice, row.type)}.`,
             sigKey
           );
         }
       }
     }
+  }
+
+  // 6) Alertas de oscilação dos índices (o botão existia na tela, mas nunca disparava nada)
+  const INDEX_ALERT_THRESHOLD = 1.5; // % no dia
+  for (const [key, idx] of Object.entries(MARKET_INDICES_CATALOG)) {
+    if (!idx.isLive) continue; // só alerta com dados reais (os valores iniciais são de exemplo)
+    if (state.insightsPrefs.indexAlerts?.[key] === false) continue;
+    if (Math.abs(idx.changePct) < INDEX_ALERT_THRESHOLD) continue;
+    const direction = idx.changePct >= 0 ? "alta" : "queda";
+    const alertKey = `${key}-${direction}-${todayISO}`;
+    if (state.lastNotifiedState.indexAlertKeys[alertKey]) continue;
+    state.lastNotifiedState.indexAlertKeys[alertKey] = true;
+    dirty = true;
+    sendNativeMobileNotification(
+      `${idx.code} em ${direction} de ${Math.abs(idx.changePct).toFixed(2).replace(".", ",")}%`,
+      `${idx.name} está em ${fmtIndexNumber(idx.points)} pontos hoje.`,
+      `idx-${alertKey}`
+    );
   }
 
   if (dirty) {
@@ -5285,3 +6028,5 @@ function initIndicatorExplanationListeners() {
 }
 
 initIndicatorExplanationListeners();
+
+bootApp();

@@ -1,5 +1,10 @@
-const CACHE_NAME = 'investe-v16-login-dark';
+// Troque a versão a cada publicação para os aparelhos baixarem os arquivos novos
+const CACHE_NAME = 'investe-v17-correcoes';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase-config.js', './manifest.json', './favicon.ico', './icons/favicon-16x16.png', './icons/favicon-32x32.png', './icons/apple-touch-icon.png', './icons/icon-192x192.png', './icons/icon-512x512.png'];
+
+// Bibliotecas externas que o app precisa para abrir (Firebase SDK, Chart.js, fonte Inter).
+// Antes não eram guardadas: sem internet o app não abria porque o import do Firebase falhava.
+const CACHEABLE_CDN_HOSTS = ['www.gstatic.com', 'cdn.jsdelivr.net', 'fonts.googleapis.com', 'fonts.gstatic.com'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(ASSETS)).catch(() => {}));
@@ -16,9 +21,57 @@ self.addEventListener('activate', (e) => {
 });
 
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET') return;
+  const req = e.request;
+  if (req.method !== 'GET') return;
+
+  let url;
+  try {
+    url = new URL(req.url);
+  } catch (err) {
+    return;
+  }
+
+  const isSameOrigin = url.origin === self.location.origin;
+  const isCdn = CACHEABLE_CDN_HOSTS.includes(url.hostname);
+
+  // APIs (cotações, notícias, Firestore etc.): direto para a rede, sem cache
+  if (!isSameOrigin && !isCdn) return;
+
+  // Bibliotecas versionadas do CDN: cache primeiro (não mudam) e rede como reserva
+  if (isCdn) {
+    e.respondWith(
+      caches.match(req).then((cached) => {
+        if (cached) return cached;
+        return fetch(req).then((res) => {
+          if (res && (res.ok || res.type === 'opaque')) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+          }
+          return res;
+        });
+      })
+    );
+    return;
+  }
+
+  // Arquivos do app: rede primeiro (sempre a versão mais nova) e cache quando offline
   e.respondWith(
-    fetch(e.request).catch(() => caches.match(e.request))
+    fetch(req)
+      .then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(req, copy)).catch(() => {});
+        }
+        return res;
+      })
+      .catch(() =>
+        caches.match(req).then((cached) => {
+          if (cached) return cached;
+          // Navegação offline (ex.: index.html#insights) cai na página principal
+          if (req.mode === 'navigate') return caches.match('./index.html');
+          return Response.error();
+        })
+      )
   );
 });
 
