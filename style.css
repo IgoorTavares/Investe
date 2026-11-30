@@ -15,6 +15,14 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
 body.privacy-mode .sensitive-value {
   filter: blur(6px);
   user-select: none;
@@ -22,7 +30,7 @@ body.privacy-mode .sensitive-value {
   transition: filter 0.2s ease;
 }
 
-/* Toggle Switch estilo Imagem 3 (pill escuro #23262b) */
+/* Toggle Switch pill escuro #23262b */
 .inv-switch {
   position: relative;
   display: inline-block;

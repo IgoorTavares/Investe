@@ -2,1206 +2,1821 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <meta name="theme-color" content="#f5f6f8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#000000" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-  <meta name="apple-mobile-web-app-title" content="Investe10" />
-  <link rel="manifest" href="./manifest.json" />
-  <link rel="apple-touch-icon" href="./assets/icon-192.png" />
-  <title>Investe10 — Carteiras, Insights & Notícias</title>
-
-  <!-- Tailwind CSS -->
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Investe" />
+  <title>Investe — Consolidador de Carteira</title>
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32x32.png" />
+  <link rel="icon" type="image/png" sizes="16x16" href="./icons/favicon-16x16.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
   <script>
-    tailwind.config = {
-      theme: {
-        extend: {
-          colors: {
-            inv: {
-              bg: '#f5f6f8',
-              card: '#ffffff',
-              dark: '#23262b',
-              gold: '#c29b61',
-              green: '#10b981',
-              border: '#e5e7eb',
-              text: '#1f2937',
-              muted: '#6b7280'
-            }
-          },
-          fontFamily: {
-            sans: ['Plus Jakarta Sans', 'Inter', 'system-ui', '-apple-system', 'sans-serif']
-          }
+    (function () {
+      try {
+        if (localStorage.getItem('investe_logged_in') === '1') {
+          document.documentElement.classList.add('is-authenticated');
         }
-      }
-    }
+      } catch (e) {}
+    })();
   </script>
-
-  <!-- Fonts & Icons -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <script src="https://unpkg.com/lucide@latest"></script>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-
-  <link rel="stylesheet" href="./style.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
 </head>
-<body class="bg-inv-bg text-inv-text font-sans antialiased">
-
-  <!-- =================================================================== -->
-  <!-- TELA 0: SPLASH / VERIFICANDO SESSÃO                                 -->
-  <!-- =================================================================== -->
-  <div id="screen-loading" class="min-h-screen flex flex-col items-center justify-center p-6 bg-[#23262b]">
-    <div class="flex items-center gap-1.5 text-3xl font-extrabold tracking-tight text-white">
-      <span>Investe</span>
-      <span class="text-[#c29b61] flex items-center">10 <i data-lucide="trending-up" class="w-6 h-6 ml-0.5"></i></span>
-    </div>
-    <p class="text-xs text-slate-400 mt-3">Carregando seu ambiente...</p>
-  </div>
-
-  <!-- =================================================================== -->
-  <!-- TELA 1: LOGIN ESCURO (IMAGEM 4 — SOMENTE ENTRAR COM GOOGLE)         -->
-  <!-- =================================================================== -->
-  <div id="screen-login" class="hidden min-h-screen bg-[#23262b] text-white flex flex-col justify-center items-center px-6 py-12 relative overflow-hidden">
-    <!-- Linhas sutis decorativas ao fundo (estilo Imagem 4) -->
-    <div class="absolute inset-0 opacity-10 pointer-events-none" style="background-image: radial-gradient(circle at 20% 20%, #c29b61 0%, transparent 45%), radial-gradient(circle at 80% 80%, #ffffff 0%, transparent 40%);"></div>
-
-    <div class="relative z-10 w-full max-w-md mx-auto flex flex-col items-center text-center space-y-8">
-      <!-- Logo Investe10 (Estilo Imagem 4) -->
-      <div class="flex items-center justify-center gap-1 text-3xl sm:text-4xl font-extrabold tracking-tight">
-        <span class="text-white">Investe</span>
-        <span class="text-[#c29b61] inline-flex items-center">10<i data-lucide="trending-up" class="w-7 h-7 ml-0.5 stroke-[2.5]"></i></span>
-      </div>
-
-      <!-- Título & Subtítulo (Estilo Imagem 4) -->
-      <div class="space-y-3">
-        <h1 class="text-2xl sm:text-3xl font-extrabold leading-tight text-white">
-          A melhor maneira de gerenciar os seus investimentos
-        </h1>
-        <p class="text-sm text-slate-300 leading-relaxed max-w-sm mx-auto">
-          A plataforma mais amada pelos investidores. Fácil de usar, completa e poderosa. Tudo que você precisa está aqui.
-        </p>
-      </div>
-
-      <!-- Botão Único: Entre com o Google (Estilo Imagem 4) -->
-      <div class="w-full pt-2 space-y-4">
-        <button id="btn-login-google-main" class="w-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-sm py-4 px-6 rounded-xl shadow-lg flex items-center justify-center gap-3 transition active:scale-[0.99]">
-          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24">
-            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
-            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
-            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
-            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+<body>
+  <!-- TELA DE LOGIN -->
+  <div id="auth-screen" class="auth-screen">
+    <div class="auth-container">
+      <div class="auth-hero">
+        <div class="auth-brand-mark" aria-hidden="true">
+          <svg width="96" height="114" viewBox="0 0 96 114" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <path d="M8 31.5C8 29.9 8.9 28.4 10.3 27.6L23.5 20.2C26.2 18.7 29.5 20.6 29.5 23.7V79.5C29.5 81.9 27.5 83.9 25.1 83.9H12.4C10.0 83.9 8 81.9 8 79.5V31.5Z" fill="#FFFFFF"/>
+            <path d="M36.5 13.2C36.5 11.6 37.4 10.1 38.8 9.3L52.0 1.9C54.7 0.4 58.0 2.3 58.0 5.4V99.0C58.0 100.6 57.1 102.1 55.7 102.9L42.5 110.3C39.8 111.8 36.5 109.9 36.5 106.8V13.2Z" fill="#FFFFFF"/>
+            <path d="M65.0 34.4C65.0 32.0 67.0 30.0 69.4 30.0H82.1C84.5 30.0 86.5 32.0 86.5 34.4V82.5C86.5 84.1 85.6 85.6 84.2 86.4L71.0 93.8C68.3 95.3 65.0 93.4 65.0 90.3V34.4Z" fill="#FFFFFF"/>
+            <text x="89" y="83" fill="#FFFFFF" font-family="Inter, -apple-system, sans-serif" font-size="11" font-weight="600">®</text>
           </svg>
-          <span>Entre com o Google</span>
-        </button>
+        </div>
 
-        <p id="login-error-msg" class="hidden text-xs text-rose-300 bg-rose-950/60 border border-rose-500/40 rounded-xl p-3"></p>
+        <h1 class="auth-title">Investe</h1>
+        <p class="auth-subtitle">Acompanhe em um único lugar o mercado e seus investimentos.</p>
+      </div>
+
+      <!-- Botão exclusivo Google -->
+      <div class="auth-actions">
+        <button type="button" id="btn-google-login" class="btn-google-pill">
+          <svg width="21" height="21" viewBox="0 0 48 48" aria-hidden="true">
+            <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+            <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+            <path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>
+            <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+          </svg>
+          <span id="btn-google-login-label">Entrar com o Google</span>
+        </button>
+        <p id="auth-error" class="auth-error hidden"></p>
       </div>
     </div>
   </div>
 
-  <!-- =================================================================== -->
-  <!-- TELA 2: ONBOARDING DE PERFIL (1º ACESSO APÓS LOGIN GOOGLE)          -->
-  <!-- =================================================================== -->
-  <div id="screen-onboarding" class="hidden min-h-screen bg-inv-bg flex flex-col justify-center px-4 py-8">
-    <div class="max-w-md w-full mx-auto space-y-5">
-      <div class="text-center space-y-1">
-        <h1 class="text-2xl font-extrabold text-slate-900">Complete seus dados</h1>
-        <p class="text-xs text-slate-500">Sua carteira iniciará 100% zerada para você lançar seus ativos</p>
+  <!-- APP PRINCIPAL -->
+  <div id="app-shell" class="app-shell hidden">
+    <!-- SIDEBAR DESKTOP -->
+    <aside class="desktop-sidebar">
+      <div class="sidebar-brand">
+        <img src="./icons/icon-192x192.png" alt="Investe" style="width: 24px; height: 24px; border-radius: 6px; object-fit: cover; display: inline-block; vertical-align: middle;" />
+        <span>INVESTE</span>
       </div>
-
-      <form id="onboarding-form" class="bg-white border border-slate-200/80 rounded-3xl p-6 shadow-xs space-y-4">
-        <!-- Foto de Perfil Opcional -->
-        <div class="flex flex-col items-center gap-2">
-          <label for="onb-photo-input" class="relative cursor-pointer group">
-            <div id="onb-avatar-preview" class="w-24 h-24 rounded-full bg-slate-100 border-2 border-dashed border-slate-300 flex flex-col items-center justify-center overflow-hidden text-slate-500">
-              <i data-lucide="camera" class="w-6 h-6"></i>
-              <span class="text-[10px] font-bold mt-1">Foto opcional</span>
-            </div>
-            <div class="absolute bottom-0 right-0 w-7 h-7 rounded-full bg-[#23262b] text-white flex items-center justify-center shadow">
-              <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
-            </div>
-          </label>
-          <input type="file" id="onb-photo-input" accept="image/*" class="hidden" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Nome completo *</label>
-          <input type="text" id="onb-name" required placeholder="Seu nome" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Celular (opcional)</label>
-          <input type="tel" id="onb-phone" placeholder="(11) 99999-9999" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Nome da sua 1ª Carteira *</label>
-          <input type="text" id="onb-wallet-name" required value="Carteira Principal" placeholder="Ex: RICO, XP, Principal" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-        </div>
-
-        <button type="submit" class="w-full py-3.5 rounded-xl bg-[#23262b] hover:bg-slate-800 text-white font-bold text-sm shadow-sm transition">
-          Salvar e acessar minha carteira zerada
+      <nav class="sidebar-nav">
+        <button class="nav-item active" data-view="home">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+          <span>Home</span>
         </button>
-      </form>
-    </div>
-  </div>
-
-  <!-- =================================================================== -->
-  <!-- TELA 3: APLICATIVO RESPONSIVO (MOBILE + DESKTOP)                    -->
-  <!-- =================================================================== -->
-  <div id="screen-app" class="hidden min-h-screen pb-24 lg:pb-10">
-
-    <!-- HEADER RESPONSIVO (MOBILE & DESKTOP) -->
-    <header class="sticky top-0 z-30 bg-white/95 lg:bg-white backdrop-blur-md border-b border-slate-200/80">
-      <div class="max-w-6xl mx-auto px-4 lg:px-6 h-15 py-2.5 flex items-center justify-between gap-4">
-        <!-- Esquerda: Logo Desktop + Seletor de Carteira -->
-        <div class="flex items-center gap-3">
-          <button onclick="window.switchMainView('home')" class="hidden lg:flex items-center gap-1 text-xl font-extrabold tracking-tight text-slate-900 mr-2">
-            <span>Investe</span>
-            <span class="text-[#c29b61] inline-flex items-center">10<i data-lucide="trending-up" class="w-4 h-4 ml-0.5"></i></span>
-          </button>
-
-          <button id="btn-wallet-selector" class="flex items-center gap-1.5 font-extrabold text-sm lg:text-base tracking-tight text-slate-900 bg-slate-50 hover:bg-slate-100 border border-slate-200 px-3 py-1.5 rounded-xl transition">
-            <span id="current-wallet-name" class="truncate max-w-[150px] lg:max-w-[200px]">Carteira Principal</span>
-            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
-          </button>
-        </div>
-
-        <!-- Centro: Navegação Desktop (Telas Grandes) -->
-        <nav class="hidden lg:flex items-center gap-1">
-          <button data-nav="home" class="desktop-nav-btn active px-3.5 py-2 rounded-xl text-xs font-extrabold text-slate-900 bg-slate-100 flex items-center gap-1.5 transition">
-            <i data-lucide="home" class="w-4 h-4"></i> Home
-          </button>
-          <button data-nav="carteira" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
-            <i data-lucide="wallet" class="w-4 h-4"></i> Carteira
-          </button>
-          <button data-nav="insights" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
-            <i data-lucide="sparkles" class="w-4 h-4"></i> Insights
-          </button>
-          <button data-nav="busca" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
-            <i data-lucide="search" class="w-4 h-4"></i> Busca
-          </button>
-          <button data-nav="menu" class="desktop-nav-btn px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-900 hover:bg-slate-50 flex items-center gap-1.5 transition">
-            <i data-lucide="menu" class="w-4 h-4"></i> Menu
-          </button>
-        </nav>
-
-        <!-- Direita: Ações Rápidas + Avatar -->
-        <div class="flex items-center gap-2">
-          <button id="btn-toggle-privacy" title="Ocultar valores" class="w-9 h-9 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-center text-slate-600 hover:text-slate-900 transition">
-            <i id="icon-privacy" data-lucide="eye" class="w-4 h-4"></i>
-          </button>
-          <button onclick="window.switchMainView('menu')" title="Minha Conta" class="w-9 h-9 rounded-full bg-slate-200 border border-slate-300 flex items-center justify-center overflow-hidden text-xs font-extrabold text-slate-800">
-            <span id="header-avatar-slot">IT</span>
-          </button>
-          <button id="btn-open-add-asset" title="Adicionar ativo" class="h-9 px-3 lg:px-3.5 rounded-xl bg-inv-dark hover:bg-slate-800 text-white flex items-center justify-center gap-1.5 text-xs font-bold shadow-xs transition">
-            <i data-lucide="plus" class="w-4 h-4"></i>
-            <span class="hidden sm:inline">Adicionar ativo</span>
-          </button>
-        </div>
-      </div>
-
-      <!-- Sub-abas da View CARTEIRA -->
-      <div id="carteira-subtabs" class="hidden max-w-6xl mx-auto px-4 lg:px-6 bg-white border-t border-slate-100">
-        <div class="grid grid-cols-3 lg:w-96 text-center">
-          <button data-subtab="resumo" class="subtab-btn active py-3 text-xs font-bold border-b-2 border-inv-gold text-slate-900 flex items-center justify-center gap-1.5">
-            <i data-lucide="pie-chart" class="w-3.5 h-3.5"></i> Resumo
-          </button>
-          <button data-subtab="proventos" class="subtab-btn py-3 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5">
-            <i data-lucide="coins" class="w-3.5 h-3.5"></i> Proventos
-          </button>
-          <button data-subtab="rentabilidade" class="subtab-btn py-3 text-xs font-semibold border-b-2 border-transparent text-slate-500 hover:text-slate-800 flex items-center justify-center gap-1.5">
-            <i data-lucide="trending-up" class="w-3.5 h-3.5"></i> Rentabilidade
-          </button>
-        </div>
-      </div>
-    </header>
-
-    <!-- ================================================================= -->
-    <!-- MAIN CONTAINER (GRID RESPONSIVO: 1 COL MOBILE / MULTI-COL DESKTOP)-->
-    <!-- ================================================================= -->
-    <main class="max-w-6xl mx-auto px-4 lg:px-6 pt-4 space-y-4">
-
-      <!-- Barra discreta de indicadores macro -->
-      <div class="flex items-center justify-between text-[11px] text-slate-500 px-1">
-        <div class="flex items-center gap-3 sm:gap-4 flex-wrap">
-          <span>SELIC: <strong id="macro-selic" class="text-slate-800">--%</strong></span>
-          <span>CDI: <strong id="macro-cdi" class="text-slate-800">--%</strong></span>
-          <span>IPCA: <strong id="macro-ipca" class="text-slate-800">--%</strong></span>
-          <span>DÓLAR: <strong id="macro-usd" class="text-slate-800">R$ --</strong></span>
-        </div>
-        <button id="btn-refresh-quotes" class="flex items-center gap-1 text-slate-600 hover:text-slate-900 font-semibold">
-          <i data-lucide="refresh-cw" class="w-3 h-3"></i>
-          <span>Atualizar cotações</span>
+        <button class="nav-item" data-view="carteira">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+          <span>Carteira</span>
         </button>
+        <button class="nav-item" data-view="rankings">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="9" r="5"></circle><path d="M9.5 13.5L8 21l4-2 4 2-1.5-7.5"></path></svg>
+          <span>Ranking</span>
+        </button>
+        <button class="nav-item" data-view="insights">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
+          <span>Insights</span>
+        </button>
+        <button class="nav-item" data-view="busca">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <span>Busca</span>
+        </button>
+        <button class="nav-item" data-view="menu">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+          <span>Menu</span>
+        </button>
+      </nav>
+      <div class="sidebar-footer">
+        <button id="btn-logout-desktop" class="btn-ghost-sm">Sair da conta</button>
       </div>
+    </aside>
 
-      <!-- =============================================================== -->
-      <!-- VIEW 1: HOME (RESPONSIVA MOBILE + DESKTOP)                      -->
-      <!-- =============================================================== -->
-      <section id="view-home" class="space-y-4">
-        <div class="pt-1 flex items-center justify-between">
-          <div>
-            <h1 id="home-greeting" class="text-xl lg:text-2xl font-extrabold text-slate-900">Boa tarde !</h1>
-            <p id="home-tenant-subtitle" class="text-xs text-slate-500">Seus investimentos consolidados em tempo real</p>
+    <!-- CONTEÚDO PRINCIPAL -->
+    <main class="main-content">
+      <!-- TOP BAR -->
+      <header class="topbar" id="main-topbar">
+        <div class="portfolio-selector-wrap">
+          <select id="portfolio-select" class="portfolio-pill" aria-label="Selecionar carteira"></select>
+        </div>
+
+        <div class="topbar-actions">
+          <button id="btn-toggle-privacy" class="icon-circle-btn" title="Ocultar/Mostrar valores">
+            <svg id="eye-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+          </button>
+          <button id="btn-profile-menu" class="avatar-btn" title="Perfil" data-view="menu">
+            <img id="user-avatar" src="" alt="Avatar" />
+          </button>
+          <button id="btn-open-add-modal" class="plus-circle-btn" title="Adicionar ativo">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+              <line x1="12" y1="5" x2="12" y2="19"></line>
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- VIEW: HOME -->
+      <section id="view-home" class="view-section active">
+        <div class="macro-header-row">
+          <div class="macro-rates-inline">
+            <span>SELIC: <strong id="macro-selic">13,75%</strong></span>
+            <span>CDI: <strong id="macro-cdi">13,65%</strong></span>
+            <span>IPCA: <strong id="macro-ipca">4,63%</strong></span>
+          </div>
+          <button id="btn-refresh-quotes" class="refresh-quotes-btn" title="Atualizar cotações">
+            <svg id="refresh-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span>Atualizar cotações</span>
+          </button>
+        </div>
+
+        <div class="ticker-strip-bar">
+          <div class="ticker-marquee-viewport" id="ticker-marquee-viewport">
+            <div class="ticker-marquee-track" id="ticker-marquee-track"></div>
           </div>
         </div>
 
-        <!-- Grid Desktop: 2 Colunas (Esquerda: Carteira + Rankings | Direita: Notícias + Dividendos) -->
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <!-- Coluna Esquerda (7 cols no Desktop) -->
-          <div class="lg:col-span-7 space-y-4">
-            <!-- Card Resumo da Carteira Selecionada -->
-            <div id="home-wallet-card" class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs cursor-pointer hover:border-slate-300 transition">
-              <div class="flex items-center justify-between mb-2">
-                <div class="flex items-center gap-1.5 font-extrabold text-base text-slate-900">
-                  <span id="home-card-wallet-name">Carteira Principal</span>
-                  <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
-                </div>
-                <span class="text-xs font-semibold text-slate-400">Ver carteira</span>
-              </div>
+        <div class="greeting-block">
+          <h1 id="greeting-title">Bom dia!</h1>
+          <p>Seus investimentos consolidados em tempo real</p>
+        </div>
 
-              <div class="flex items-center justify-between pt-1">
-                <div class="flex items-center gap-2.5 text-sm flex-wrap">
-                  <span id="home-card-assets-count" class="text-slate-600 font-medium">0 ativos</span>
-                  <span class="text-slate-300">|</span>
-                  <span id="home-card-total" class="font-extrabold text-slate-900 sensitive-value">R$ 0,00</span>
-                  <span class="text-slate-300">|</span>
-                  <span id="home-card-return" class="font-bold text-emerald-600 text-xs flex items-center gap-0.5">
-                    0,00% <i data-lucide="trending-up" class="w-3.5 h-3.5"></i>
-                  </span>
-                </div>
-                <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
-              </div>
+        <div class="card portfolio-summary-card" id="home-portfolio-card">
+          <div class="card-row-between">
+            <div class="portfolio-card-title">
+              <strong id="home-portfolio-name">RICO</strong>
+              <span class="chevron-down">⌄</span>
             </div>
-
-            <!-- Card Rankings -->
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
-              <div class="flex items-center gap-2 mb-3">
-                <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
-                  <i data-lucide="award" class="w-4 h-4"></i>
-                </div>
-                <h2 class="font-extrabold text-base text-slate-900">Rankings</h2>
-              </div>
-
-              <div class="divide-y divide-slate-100">
-                <button onclick="window.openQuickClassFilter('Ações')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
-                  <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700 font-bold text-xs">$</div>
-                    <span class="font-bold text-sm text-slate-800">Ações</span>
-                  </div>
-                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                </button>
-                <button onclick="window.openQuickClassFilter('FIIs')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
-                  <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
-                      <i data-lucide="building-2" class="w-4 h-4"></i>
-                    </div>
-                    <span class="font-bold text-sm text-slate-800">FIIs</span>
-                  </div>
-                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                </button>
-                <button onclick="window.openQuickClassFilter('Stocks')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
-                  <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
-                      <i data-lucide="bar-chart-2" class="w-4 h-4"></i>
-                    </div>
-                    <span class="font-bold text-sm text-slate-800">Stocks</span>
-                  </div>
-                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                </button>
-                <button onclick="window.openQuickClassFilter('Criptomoedas')" class="w-full py-3 flex items-center justify-between hover:bg-slate-50 transition">
-                  <div class="flex items-center gap-3">
-                    <div class="w-8 h-8 rounded-xl bg-slate-100 flex items-center justify-center text-slate-700">
-                      <i data-lucide="hexagon" class="w-4 h-4"></i>
-                    </div>
-                    <span class="font-bold text-sm text-slate-800">Criptomoedas</span>
-                  </div>
-                  <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-                </button>
-              </div>
-            </div>
-
-            <!-- Card Agenda de Dividendos -->
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
-              <div class="flex items-center gap-2 mb-3">
-                <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
-                  <i data-lucide="calendar-plus" class="w-4 h-4"></i>
-                </div>
-                <h2 class="font-extrabold text-base text-slate-900">Agenda de Dividendos</h2>
-              </div>
-              <div class="flex flex-wrap gap-2">
-                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">Ações</button>
-                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">FIIs</button>
-                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">Stocks</button>
-                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">REITs</button>
-                <button onclick="window.goToDividends()" class="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50">ETFs Internacionais</button>
-              </div>
-            </div>
+            <button class="link-subtle" data-goto="carteira">Ver carteira</button>
           </div>
+          <div class="portfolio-metrics-inline" data-goto="carteira">
+            <span id="home-assets-count">0 ativos</span>
+            <span class="divider-pipe">|</span>
+            <strong id="home-total-value" class="sensitive-val">R$ 0,00</strong>
+            <span class="divider-pipe">|</span>
+            <span id="home-variation" class="var-neutral">0,00% ↗</span>
+            <span class="arrow-right">›</span>
+          </div>
+        </div>
 
-          <!-- Coluna Direita (5 cols no Desktop): Notícias Diárias + Insights CTA -->
-          <div class="lg:col-span-5 space-y-4">
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs space-y-3">
-              <div class="flex items-center justify-between">
-                <div class="flex items-center gap-2">
-                  <div class="w-8 h-8 rounded-full border border-slate-200 flex items-center justify-center text-slate-700">
-                    <i data-lucide="newspaper" class="w-4 h-4"></i>
-                  </div>
-                  <div>
-                    <h2 class="font-extrabold text-base text-slate-900">Notícias da Economia</h2>
-                    <p class="text-[11px] text-slate-500">Atualização diária do mercado</p>
-                  </div>
-                </div>
-                <button id="btn-refresh-news" class="text-xs font-bold text-slate-600 hover:text-slate-900 px-2.5 py-1 rounded-lg bg-slate-100">
-                  Atualizar
-                </button>
-              </div>
-              <div id="economy-news-list" class="divide-y divide-slate-100"></div>
-            </div>
-
-            <button id="btn-banner-insights" class="w-full bg-inv-dark hover:bg-slate-800 text-white rounded-2xl p-4 flex items-center justify-between shadow-sm transition">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="sparkles" class="w-5 h-5 text-inv-gold"></i>
-                <span class="font-bold text-sm">Ver Insights inteligentes da carteira</span>
-              </div>
-              <i data-lucide="chevron-right" class="w-5 h-5 text-slate-400"></i>
+        <div class="card rankings-card">
+          <div class="card-header-icon">
+            <span class="icon-pill"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path><path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path><path d="M4 22h16"></path><path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path><path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path><path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path></svg></span>
+            <h2>Rankings</h2>
+          </div>
+          <div class="ranking-list">
+            <button class="ranking-row" data-ranking-class="acoes">
+              <span class="row-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg></span>
+              <span class="row-label">Ações</span>
+              <span class="row-arrow">›</span>
+            </button>
+            <button class="ranking-row" data-ranking-class="fiis">
+              <span class="row-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M9 22v-4h6v4"></path><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"></path></svg></span>
+              <span class="row-label">FIIs</span>
+              <span class="row-arrow">›</span>
+            </button>
+            <button class="ranking-row" data-ranking-class="stocks">
+              <span class="row-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg></span>
+              <span class="row-label">Stocks</span>
+              <span class="row-arrow">›</span>
+            </button>
+            <button class="ranking-row" data-ranking-class="cripto">
+              <span class="row-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg></span>
+              <span class="row-label">Criptomoedas</span>
+              <span class="row-arrow">›</span>
             </button>
           </div>
+          <div class="ranking-see-all-wrap">
+            <button type="button" id="btn-home-all-rankings" class="btn-outline-pill-center">Ver todos os rankings</button>
+          </div>
+        </div>
+
+        <!-- CARD AGENDA DE DIVIDENDOS NA HOME -->
+        <div class="card dividend-agenda-home-card">
+          <div class="card-row-between" style="margin-bottom: 12px;">
+            <div class="card-header-icon" style="margin-bottom: 0; cursor: pointer;" id="btn-open-agenda-header">
+              <span class="icon-pill"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>
+              <h2>Agenda de Dividendos</h2>
+            </div>
+            <button class="link-subtle" id="btn-open-agenda-all">Ver agenda ›</button>
+          </div>
+          <div class="agenda-home-chips" id="home-agenda-chips">
+            <button class="agenda-chip-btn" data-agenda-cat="Ações">Ações</button>
+            <button class="agenda-chip-btn" data-agenda-cat="FIIs">FIIs</button>
+            <button class="agenda-chip-btn" data-agenda-cat="Stocks">Stocks</button>
+            <button class="agenda-chip-btn" data-agenda-cat="REITs">REITs</button>
+            <button class="agenda-chip-btn" data-agenda-cat="ETFs Internacionais">ETFs Internacionais</button>
+          </div>
+        </div>
+
+        <!-- NOTÍCIAS DE ECONOMIA NA HOME -->
+        <div class="card news-card">
+          <div class="card-row-between">
+            <div class="card-header-icon">
+              <span class="icon-pill"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 22h16a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2H8a2 2 0 0 0-2 2v16a2 2 0 0 1-2 2Zm0 0a2 2 0 0 1-2-2v-9c0-1.1.9-2 2-2h2"></path><path d="M18 14h-8"></path><path d="M15 18h-5"></path><path d="M10 6h8v4h-8V6Z"></path></svg></span>
+              <h2>Notícias de Economia</h2>
+            </div>
+            <button class="link-subtle" id="btn-open-all-news-home">Ver todas ›</button>
+          </div>
+          <div id="economy-news-list" class="news-list"></div>
         </div>
       </section>
 
-      <!-- =============================================================== -->
-      <!-- VIEW 2: CARTEIRA (RESUMO | PROVENTOS | RENTABILIDADE)           -->
-      <!-- =============================================================== -->
-      <section id="view-carteira" class="hidden space-y-4">
-        <div id="subview-resumo" class="space-y-4">
-          <!-- Card Escuro de Patrimônio Total -->
-          <div class="bg-inv-dark text-white rounded-2xl p-5 lg:p-6 shadow-md flex items-center gap-4">
-            <div class="w-14 h-14 rounded-full bg-slate-800/90 border border-slate-700 flex items-center justify-center shrink-0">
-              <i data-lucide="piggy-bank" class="w-7 h-7 text-inv-gold"></i>
-            </div>
-            <div class="flex-1 min-w-0">
-              <p class="text-xs text-slate-400 font-medium">Patrimônio total</p>
-              <div class="flex items-center gap-2.5 mt-0.5 flex-wrap">
-                <span id="wallet-patrimonio-total" class="text-2xl lg:text-3xl font-extrabold tracking-tight sensitive-value">R$ 0,00</span>
-                <span id="wallet-rentabilidade-pill" class="px-2.5 py-0.5 rounded-full bg-slate-800 text-emerald-400 text-xs font-bold flex items-center gap-1">
-                  0,00% <i data-lucide="trending-up" class="w-3 h-3"></i>
-                </span>
+      <!-- SUB-VIEW: AGENDA DE DIVIDENDOS -->
+      <section id="view-dividend-agenda" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-from-agenda" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Agenda de Dividendos</h2>
+        </div>
+
+        <div class="tabs-scroll" id="agenda-category-pills">
+          <button class="tab-pill active" data-agenda-tab="Ações"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg><span>Ações</span></button>
+          <button class="tab-pill" data-agenda-tab="FIIs"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M9 22v-4h6v4"></path><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"></path></svg><span>FIIs</span></button>
+          <button class="tab-pill" data-agenda-tab="Stocks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg><span>Stocks</span></button>
+          <button class="tab-pill" data-agenda-tab="BDRs"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg><span>BDRs</span></button>
+          <button class="tab-pill" data-agenda-tab="REITs"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 22 7 12 2"></polygon><line x1="6" y1="7" x2="6" y2="18"></line><line x1="10" y1="7" x2="10" y2="18"></line><line x1="14" y1="7" x2="14" y2="18"></line><line x1="18" y1="7" x2="18" y2="18"></line><line x1="3" y1="21" x2="21" y2="21"></line></svg><span>REITs</span></button>
+          <button class="tab-pill" data-agenda-tab="ETFs Internacionais"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg><span>ETFs Internacionais</span></button>
+        </div>
+
+        <div class="agenda-filter-bar">
+          <div class="segmented-control agenda-seg">
+            <button type="button" class="seg-btn active" data-agenda-datetype="datacom"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg> Data Com</button>
+            <button type="button" class="seg-btn" data-agenda-datetype="datapgto"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="6" width="20" height="12" rx="2"></rect><circle cx="12" cy="12" r="2"></circle><path d="M6 12h.01M18 12h.01"></path></svg> Data Pagamento</button>
+          </div>
+          <button type="button" id="btn-toggle-agenda-search" class="agenda-search-icon-btn" title="Filtrar por empresa ou ticker">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+          </button>
+        </div>
+
+        <div id="agenda-search-box" class="agenda-search-wrap hidden">
+          <input type="search" id="agenda-search-input" class="input-field" placeholder="Filtrar ticker na agenda (ex: CAMB3, ITSA4, ITUB3)..." />
+        </div>
+
+        <div class="agenda-month-navigator">
+          <button type="button" id="btn-agenda-prev-month" class="month-nav-arrow" aria-label="Mês anterior">‹</button>
+          <div class="month-nav-center">
+            <span class="month-cal-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg></span>
+            <h3 id="agenda-current-month-label">Novembro 2026</h3>
+          </div>
+          <button type="button" id="btn-agenda-next-month" class="month-nav-arrow" aria-label="Próximo mês">›</button>
+        </div>
+
+        <div class="card agenda-list-card" id="agenda-events-list"></div>
+      </section>
+
+      <!-- VIEW: CARTEIRA -->
+      <section id="view-carteira" class="view-section">
+        <div class="carteira-top-header">
+          <div>
+            <h2 id="carteira-header-name">Carteira RICO</h2>
+            <p class="muted-sub">Patrimônio atualizado em tempo real</p>
+          </div>
+          <button id="btn-add-from-carteira" class="btn-dark-sm">+ Lançar</button>
+        </div>
+
+        <div class="tabs-scroll" id="carteira-tabs">
+          <button class="tab-pill active" data-tab="resumo">Resumo</button>
+          <button class="tab-pill" data-tab="proventos">Proventos</button>
+          <button class="tab-pill" data-tab="rentabilidade">Rentabilidade</button>
+          <button class="tab-pill" data-tab="patrimonio">Patrimônio</button>
+          <button class="tab-pill" data-tab="analise">Análise</button>
+          <button class="tab-pill" data-tab="metas">Metas</button>
+          <button class="tab-pill" data-tab="lancamentos">Lançamentos</button>
+        </div>
+
+        <!-- ABA RESUMO -->
+        <div id="tab-resumo" class="tab-pane active">
+          <!-- CARD ESCURO DESLIZÁVEL (CARROSSEL 4 SLIDES: PATRIMÔNIO, LUCRO, PROVENTOS 12M, VARIAÇÃO/RENTABILIDADE) -->
+          <div class="dark-kpi-carousel-card">
+            <div class="dark-kpi-track" id="dark-kpi-track">
+              <!-- SLIDE 1: Patrimônio total + Valor investido + Porquinho -->
+              <div class="dark-kpi-slide">
+                <div class="dark-kpi-icon-circle">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M19 11c0-3.3-3.1-6-7-6-2.4 0-4.5 1-5.8 2.6L4 7v4l1.2 1.2c-.1.6-.2 1.2-.2 1.8 0 1.4.6 2.7 1.5 3.7V20h3v-1.2c.8.1 1.6.2 2.5.2s1.7-.1 2.5-.2V20h3v-2.3c.9-1 1.5-2.3 1.5-3.7h1.5v-3H19z"></path>
+                    <circle cx="15.5" cy="10.5" r="0.8" fill="#c8a86b" stroke="none"></circle>
+                    <path d="M10 3.2V2m0 3.5V4.8m0-1.6c-.8 0-1.3.4-1.3.9s.5.8 1.3.9c.8.1 1.3.4 1.3.9s-.5.9-1.3.9"></path>
+                  </svg>
+                </div>
+                <div class="dark-kpi-content">
+                  <span class="dark-kpi-lbl">Patrimônio total</span>
+                  <div class="dark-kpi-main-row">
+                    <strong id="kpi-patrimonio" class="dark-kpi-big sensitive-val">R$ 0,00</strong>
+                    <span id="kpi-patrimonio-pill" class="dark-var-pill up">0,00% ▲</span>
+                  </div>
+                  <span class="dark-kpi-lbl" style="margin-top: 8px;">Valor investido</span>
+                  <strong id="kpi-aplicado" class="dark-kpi-sub sensitive-val">R$ 0,00</strong>
+                </div>
               </div>
-              <p class="text-xs text-slate-400 mt-2">Valor investido</p>
-              <p id="wallet-valor-investido" class="text-sm font-bold text-white sensitive-value">R$ 0,00</p>
+
+              <!-- SLIDE 2: Lucro total + Ganho de Capital + Dividendos recebidos -->
+              <div class="dark-kpi-slide">
+                <div class="dark-kpi-icon-circle">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="8" r="4.5"></circle>
+                    <path d="M12 6.2v3.6M10.9 7.2c0-.5.5-.8 1.1-.8s1.1.3 1.1.8-.5.7-1.1.8c-.6.1-1.1.4-1.1.9s.5.8 1.1.8 1.1-.3 1.1-.8"></path>
+                    <path d="M12 12.5V20"></path>
+                    <path d="M12 16.5c-2.5 0-4.2-1.2-4.5-3 2.2-.2 3.8.8 4.5 3z"></path>
+                    <path d="M12 15.5c2.5 0 4.2-1.2 4.5-3-2.2-.2-3.8.8-4.5 3z"></path>
+                  </svg>
+                </div>
+                <div class="dark-kpi-content">
+                  <span class="dark-kpi-lbl">Lucro total</span>
+                  <strong id="kpi-lucro" class="dark-kpi-big green sensitive-val">+ R$ 0,00</strong>
+                  <div class="dark-kpi-two-cols">
+                    <div>
+                      <span class="dark-kpi-lbl">Ganho de Capital</span>
+                      <strong id="kpi-ganho-capital" class="dark-kpi-sub sensitive-val">+ R$ 0,00</strong>
+                    </div>
+                    <div>
+                      <span class="dark-kpi-lbl">Dividendos recebidos</span>
+                      <strong id="kpi-dividendos-recebidos" class="dark-kpi-sub sensitive-val">R$ 0,00</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- SLIDE 3: Proventos recebidos (12M) + Total acumulado -->
+              <div class="dark-kpi-slide">
+                <div class="dark-kpi-icon-circle">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <ellipse cx="12" cy="6" rx="6" ry="2.5"></ellipse>
+                    <path d="M6 6v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5V6"></path>
+                    <path d="M6 10v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-4"></path>
+                    <path d="M6 14v4c0 1.4 2.7 2.5 6 2.5s6-1.1 6-2.5v-4"></path>
+                  </svg>
+                </div>
+                <div class="dark-kpi-content">
+                  <div class="dark-kpi-two-cols" style="margin-top: 0;">
+                    <div>
+                      <span class="dark-kpi-lbl">Proventos recebidos (12M)</span>
+                      <strong id="kpi-proventos-12m" class="dark-kpi-big green sensitive-val">R$ 0,00</strong>
+                    </div>
+                    <div>
+                      <span class="dark-kpi-lbl">Total</span>
+                      <strong id="kpi-proventos-total" class="dark-kpi-big sensitive-val">R$ 0,00</strong>
+                    </div>
+                  </div>
+                  <span class="dark-kpi-lbl" style="margin-top: 8px;">Média mensal estimada: <span id="kpi-proventos-media" class="sensitive-val" style="color:#fff;">R$ 0,00</span></span>
+                </div>
+              </div>
+
+              <!-- SLIDE 4: Variação + Rentabilidade -->
+              <div class="dark-kpi-slide">
+                <div class="dark-kpi-icon-circle">
+                  <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M5 5v14h14"></path>
+                    <path d="M8 10c2.5-2 5.5-2 8 0"></path>
+                    <line x1="9" y1="16" x2="9" y2="13"></line>
+                    <line x1="12.5" y1="16" x2="12.5" y2="11.5"></line>
+                    <line x1="16" y1="16" x2="16" y2="13"></line>
+                  </svg>
+                </div>
+                <div class="dark-kpi-content">
+                  <div class="dark-kpi-two-cols" style="margin-top: 0;">
+                    <div>
+                      <span class="dark-kpi-lbl">Variação <button type="button" class="dark-info-badge" data-info-key="carteira_variacao" aria-label="Sobre Variação">i</button></span>
+                      <strong id="kpi-variacao" class="dark-kpi-big">0,00%</strong>
+                      <strong id="kpi-variacao-brl" class="dark-kpi-sub sensitive-val" style="margin-top: 4px;">+ R$ 0,00</strong>
+                    </div>
+                    <div>
+                      <span class="dark-kpi-lbl">Rentabilidade</span>
+                      <strong id="kpi-rentabilidade" class="dark-kpi-big green">0,00% ↗</strong>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="dark-kpi-dots" id="dark-kpi-dots">
+              <button type="button" class="kpi-dot active" data-kpi-slide="0" aria-label="Patrimônio total"></button>
+              <button type="button" class="kpi-dot" data-kpi-slide="1" aria-label="Lucro total"></button>
+              <button type="button" class="kpi-dot" data-kpi-slide="2" aria-label="Proventos"></button>
+              <button type="button" class="kpi-dot" data-kpi-slide="3" aria-label="Variação e Rentabilidade"></button>
             </div>
           </div>
 
-          <!-- Grid Desktop para Gráficos lado a lado (Rosca + Evolução) -->
-          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <!-- Gráfico de Rosca: Ativos na carteira -->
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs">
-              <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-100">
-                <h2 class="font-extrabold text-base text-slate-900">Ativos na carteira</h2>
-                <select id="filter-class-select" class="bg-white border border-slate-200 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-700 focus:outline-none">
-                  <option value="TODOS">Todos os tipos</option>
-                  <option value="Ações">Ações</option>
-                  <option value="FIIs">FIIs</option>
-                  <option value="Tesouro Direto">Tesouro Direto</option>
-                  <option value="ETFs">ETFs</option>
-                  <option value="Stocks">Stocks</option>
-                  <option value="Reits">Reits</option>
-                  <option value="ETFs Internacionais">ETFs Internacionais</option>
-                  <option value="BDRs">BDRs</option>
-                  <option value="Fundos de Investimentos">Fundos de Investimentos</option>
-                  <option value="Criptomoedas">Criptomoedas</option>
-                  <option value="Renda Fixa">Renda Fixa</option>
-                  <option value="Outros">Outros</option>
+          <!-- CARD EVOLUÇÃO DO PATRIMÔNIO (IMAGEM 1) -->
+          <div class="card evolution-patrimonio-card">
+            <h3 class="section-subtitle" style="font-size: 16px; margin-bottom: 14px;">Evolução do Patrimônio</h3>
+
+            <div class="evo-filters-row">
+              <div class="evo-select-box">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+                <select id="evo-period-select" class="evo-select" aria-label="Período de evolução">
+                  <option value="12m" selected>12 meses</option>
+                  <option value="6m">6 meses</option>
+                  <option value="ano">Este ano</option>
+                  <option value="tudo">Tudo</option>
                 </select>
               </div>
 
-              <div class="relative h-56 my-4 flex items-center justify-center">
-                <canvas id="chart-donut-classes"></canvas>
-                <div id="donut-empty-overlay" class="absolute inset-0 flex flex-col items-center justify-center text-center pointer-events-none">
-                  <span class="text-xs font-bold text-slate-400">Carteira Zerada</span>
-                  <span class="text-[11px] text-slate-400">Adicione seu 1º ativo</span>
-                </div>
+              <div class="evo-select-box">
+                <span class="evo-circle-dollar">$</span>
+                <select id="evo-type-select" class="evo-select" aria-label="Filtrar tipo na evolução">
+                  <option value="TODOS" selected>Todos os tipos</option>
+                  <option value="Ações">Ações</option>
+                  <option value="FIIs">FIIs</option>
+                  <option value="Tesouro Direto">Tesouro Direto</option>
+                  <option value="ETFs">ETFs Nacionais</option>
+                  <option value="Stocks / Internacional">Stocks / Internacional</option>
+                  <option value="Criptomoedas">Criptomoedas</option>
+                </select>
               </div>
-
-              <div id="donut-legend-list" class="space-y-2.5 pt-2"></div>
             </div>
 
-            <!-- Gráfico de Barras: Evolução do Patrimônio -->
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 shadow-xs flex flex-col justify-between">
-              <h2 class="font-extrabold text-base text-slate-900 mb-3">Evolução do Patrimônio</h2>
-              <div class="relative h-64 w-full my-auto">
-                <canvas id="chart-evolucao-barras"></canvas>
-              </div>
+            <hr class="evo-divider" />
+
+            <div class="evo-legend-row">
+              <span class="evo-legend-item"><i class="evo-dot invested"></i> Valor investido</span>
+              <span class="evo-legend-item"><i class="evo-dot gain"></i> Ganho de Capital</span>
+            </div>
+
+            <div class="chart-wrap-md">
+              <canvas id="chart-resumo-evolucao"></canvas>
             </div>
           </div>
 
-          <!-- Cabeçalho Meus Ativos (N) + Botão "+ Adicionar ativo" -->
-          <div class="flex items-center justify-between pt-2">
-            <h2 id="meus-ativos-title" class="text-lg font-extrabold text-slate-900">Meus ativos (0)</h2>
-            <button id="btn-add-asset-inline" class="bg-inv-dark hover:bg-slate-800 text-white text-xs font-bold px-4 py-2.5 rounded-xl flex items-center gap-1.5 shadow-xs transition">
-              <i data-lucide="plus" class="w-4 h-4"></i>
-              Adicionar ativo
-            </button>
+          <!-- CARD ATIVOS NA CARTEIRA (DONUT DETALHADO COM FILTRO E TOOLTIP - IMAGEM 4) -->
+          <div class="card ativos-donut-card">
+            <div class="card-row-between" style="margin-bottom: 14px;">
+              <h3 class="section-subtitle" style="margin-bottom: 0; font-size: 16px;">Ativos na carteira</h3>
+              <div class="evo-select-box compact-filter">
+                <span class="evo-circle-dollar">$</span>
+                <select id="donut-type-select" class="evo-select" aria-label="Filtrar ativos na carteira">
+                  <option value="TODOS" selected>Todos os tipos</option>
+                  <option value="Ações">Ações</option>
+                  <option value="FIIs">FIIs</option>
+                  <option value="Tesouro Direto">Tesouro Direto</option>
+                  <option value="ETFs">ETFs Nacionais</option>
+                  <option value="Stocks / Internacional">Stocks / Internacional</option>
+                  <option value="Criptomoedas">Criptomoedas</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="donut-stage-wrap">
+              <canvas id="chart-alocacao"></canvas>
+              <div id="donut-floating-callout" class="donut-floating-callout hidden">
+                <strong id="donut-callout-title">Tesouro Direto</strong>
+                <span id="donut-callout-pct">0,00%</span>
+                <span id="donut-callout-val" class="sensitive-val">R$ 0,00</span>
+              </div>
+            </div>
+
+            <div id="donut-custom-legend" class="donut-custom-legend"></div>
           </div>
 
-          <!-- Lista de Cards Agrupados por Classe -->
-          <div id="grouped-assets-container" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+          <div id="category-cards-container" class="category-cards-stack"></div>
         </div>
 
-        <!-- SUB-ABA: PROVENTOS -->
-        <div id="subview-proventos" class="hidden space-y-4">
-          <div class="grid grid-cols-2 gap-3">
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
-              <span class="text-xs text-slate-500 font-medium">Total Recebido</span>
-              <div id="div-total-pago" class="text-xl font-extrabold text-emerald-600 mt-1 sensitive-value">R$ 0,00</div>
+        <div id="tab-proventos" class="tab-pane">
+          <div class="card">
+            <div class="card-row-between">
+              <h3 class="section-subtitle">Proventos Estimados (12M) & Recebidos</h3>
+              <span id="total-proventos" class="badge-green sensitive-val">R$ 0,00</span>
             </div>
-            <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
-              <span class="text-xs text-slate-500 font-medium">Provisionado</span>
-              <div id="div-total-prov" class="text-xl font-extrabold text-amber-600 mt-1 sensitive-value">R$ 0,00</div>
+            <div class="chart-wrap-sm">
+              <canvas id="chart-proventos"></canvas>
             </div>
-          </div>
-
-          <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
-            <div class="flex items-center justify-between mb-3">
-              <h3 class="font-extrabold text-base text-slate-900">Agenda & Histórico de Proventos</h3>
-              <button id="btn-open-div-modal" class="px-3 py-1.5 rounded-xl bg-inv-dark text-white text-xs font-bold flex items-center gap-1">
-                <i data-lucide="plus" class="w-3.5 h-3.5"></i> Lançar
-              </button>
+            <div id="proventos-list" class="simple-list">
+              <p class="empty-state">Nenhum provento estimado para os ativos atuais.</p>
             </div>
-            <div id="dividends-list-container" class="divide-y divide-slate-100"></div>
           </div>
         </div>
 
-        <!-- SUB-ABA: RENTABILIDADE & IR -->
-        <div id="subview-rentabilidade" class="hidden space-y-4">
-          <div class="bg-white border border-slate-200/80 rounded-2xl p-4 space-y-3">
-            <div class="flex items-center justify-between">
-              <div>
-                <h3 class="font-extrabold text-base text-slate-900">Apuração Fiscal & DARF (6015)</h3>
-                <p class="text-xs text-slate-500">Cálculo automático sobre vendas realizadas nesta carteira</p>
-              </div>
-              <span id="darf-badge-total" class="px-2.5 py-1 rounded-lg bg-slate-100 text-xs font-extrabold text-slate-800 sensitive-value">DARF: R$ 0,00</span>
+        <div id="tab-rentabilidade" class="tab-pane">
+          <div class="card">
+            <h3 class="section-subtitle">Rentabilidade vs. Benchmarks (CDI / IPCA)</h3>
+            <div class="chart-wrap-md">
+              <canvas id="chart-rentabilidade"></canvas>
             </div>
-            <div id="ir-summary-box" class="grid grid-cols-2 gap-3 pt-1"></div>
           </div>
+        </div>
 
-          <div class="bg-white border border-slate-200/80 rounded-2xl p-4">
-            <h3 class="font-extrabold text-base text-slate-900 mb-3">Histórico de Movimentações</h3>
-            <div id="orders-history-container" class="divide-y divide-slate-100"></div>
+        <div id="tab-patrimonio" class="tab-pane">
+          <div class="card">
+            <h3 class="section-subtitle">Evolução Patrimonial</h3>
+            <div class="chart-wrap-md">
+              <canvas id="chart-patrimonio"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-analise" class="tab-pane">
+          <div class="card">
+            <h3 class="section-subtitle">Diagnóstico & Diversificação</h3>
+            <div id="analise-content" class="analise-box">
+              <p class="empty-state">Adicione ativos na carteira para visualizar a análise de risco, concentração e setores.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="tab-metas" class="tab-pane">
+          <div class="card">
+            <div class="card-row-between">
+              <h3 class="section-subtitle">Metas de Alocação (%)</h3>
+              <button id="btn-save-metas" class="btn-dark-xs">Salvar metas</button>
+            </div>
+            <div id="metas-list" class="metas-list"></div>
+          </div>
+        </div>
+
+        <div id="tab-lancamentos" class="tab-pane">
+          <div class="card">
+            <div class="card-row-between">
+              <h3 class="section-subtitle">Histórico de Ordens</h3>
+              <span id="lancamentos-count" class="muted-sub">0 ordens</span>
+            </div>
+            <div id="lancamentos-list" class="lancamentos-list">
+              <p class="empty-state">Nenhuma ordem registrada.</p>
+            </div>
           </div>
         </div>
       </section>
 
-      <!-- =============================================================== -->
-      <!-- VIEW 3: INSIGHTS DA CARTEIRA                                    -->
-      <!-- =============================================================== -->
-      <section id="view-insights" class="hidden space-y-4">
-        <div>
-          <h1 class="text-xl font-extrabold text-slate-900">Insights da Carteira</h1>
-          <p class="text-xs text-slate-500">Diagnóstico automático de diversificação, concentração, metas e renda passiva</p>
+      <!-- SUB-VIEW: LISTA DE ATIVOS POR CATEGORIA -->
+      <section id="view-category-assets" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-to-carteira" class="back-icon-btn" aria-label="Voltar para Carteira">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Lista de ativos</h2>
+          <button id="btn-add-from-category-list" class="plus-square-btn" title="Adicionar ativo">+</button>
         </div>
 
-        <div class="bg-inv-dark text-white rounded-2xl p-5 flex items-center justify-between">
+        <div class="tabs-scroll" id="category-filter-pills"></div>
+
+        <div class="card table-card-flush">
+          <div class="assets-table-header">
+            <button class="sort-col-btn left" data-sort="ticker">Ativos <span class="sort-arrows">⇅</span></button>
+            <button class="sort-col-btn center" data-sort="qty">Quantidade <span class="sort-arrows">⇅</span></button>
+            <button class="sort-col-btn right" data-sort="saldo">Saldo <span class="sort-arrows">⇅</span></button>
+          </div>
+          <div id="category-assets-tbody" class="assets-table-body"></div>
+        </div>
+
+        <div class="category-bottom-actions">
+          <button class="pill-action-btn" data-cat-shortcut="metas"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="19" y1="5" x2="5" y2="19"></line><circle cx="6.5" cy="6.5" r="2.5"></circle><circle cx="17.5" cy="17.5" r="2.5"></circle></svg> Ideal</button>
+          <button class="pill-action-btn" data-cat-shortcut="resumo"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg> Gráfico</button>
+          <button class="pill-action-btn" data-cat-shortcut="lancamentos"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg> Ordens</button>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: DETALHE DA COTA / ATIVO -->
+      <section id="view-asset-detail" class="view-section">
+        <div class="subview-header detail-header">
+          <button id="btn-back-from-detail" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="detail-title-wrap">
+            <div id="detail-asset-logo" class="asset-logo-badge">BR</div>
+            <div class="detail-ticker-name">
+              <h2 id="detail-ticker" class="detail-ticker-heading">PETR3</h2>
+              <span id="detail-company-name">Petrobras</span>
+            </div>
+          </div>
+          <button id="btn-fav-asset" class="fav-heart-btn" title="Favoritar ativo"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg></button>
+        </div>
+
+        <div class="tabs-scroll" id="detail-subtabs">
+          <button class="tab-pill active" data-dtab="visao">Visão Geral</button>
+          <button class="tab-pill" data-dtab="posicao">Minha Posição</button>
+          <button class="tab-pill" data-dtab="proventos">Proventos</button>
+        </div>
+
+        <!-- ABA VISÃO GERAL -->
+        <div id="dtab-visao" class="detail-tab-pane active">
+          <div class="card fundamentals-grid-card">
+            <div class="fund-grid">
+              <div class="fund-cell">
+                <div class="fund-label"><span>Cotação</span><button type="button" class="info-dot" data-info-key="cotacao" aria-label="Sobre Cotação">!</button></div>
+                <strong id="det-cotacao" class="fund-val">R$ 0,00</strong>
+              </div>
+              <div class="fund-cell">
+                <div class="fund-label"><span>Variação (12 meses)</span><button type="button" class="info-dot" data-info-key="var12m" aria-label="Sobre Variação 12 meses">!</button></div>
+                <span id="det-var-12m" class="var-pill-badge up">0,00% ▲</span>
+              </div>
+              <div class="fund-cell">
+                <div class="fund-label"><span>P/L</span><button type="button" class="info-dot" data-info-key="pl" aria-label="Sobre P/L">!</button></div>
+                <strong id="det-pl" class="fund-val">—</strong>
+              </div>
+              <div class="fund-cell">
+                <div class="fund-label"><span>DY</span><button type="button" class="info-dot" data-info-key="dy" aria-label="Sobre DY">!</button></div>
+                <strong id="det-dy" class="fund-val">0,00%</strong>
+              </div>
+              <div class="fund-cell">
+                <div class="fund-label"><span>P/VP</span><button type="button" class="info-dot" data-info-key="pvp" aria-label="Sobre P/VP">!</button></div>
+                <strong id="det-pvp" class="fund-val">—</strong>
+              </div>
+              <div class="fund-cell">
+                <div class="fund-label"><span>ROE</span><button type="button" class="info-dot" data-info-key="roe" aria-label="Sobre ROE">!</button></div>
+                <strong id="det-roe" class="fund-val">—</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="segmented-control compact">
+              <button type="button" class="seg-btn active" data-quote-mode="ajustada">Cotação ajustada</button>
+              <button type="button" class="seg-btn" data-quote-mode="padrao">Cotação padrão</button>
+            </div>
+
+            <div class="period-pills-row" id="detail-period-pills">
+              <button class="period-pill" data-range="7D">7 D</button>
+              <button class="period-pill" data-range="30D">30 D</button>
+              <button class="period-pill" data-range="6M">6 M</button>
+              <button class="period-pill active" data-range="1A">1 A</button>
+              <button class="period-pill" data-range="5A">5 A</button>
+              <button class="period-pill" data-range="10A">10 A</button>
+            </div>
+
+            <div class="chart-wrap-md">
+              <canvas id="chart-asset-history"></canvas>
+            </div>
+
+            <div class="sim-100-banner">
+              <span class="bulb-icon"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"></path><path d="M9 18h6"></path><path d="M10 22h4"></path></svg></span>
+              <p id="sim-100-text">Se você tivesse investido R$ 100,00 há 1 ano, hoje você teria: R$ 100,00</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-row-between" style="margin-bottom: 14px;">
+              <h3 class="section-subtitle" style="margin-bottom:0; font-size:16px;">Rentabilidade</h3>
+              <label class="switch-inline">
+                <span>Rentabilidade real</span>
+                <input type="checkbox" id="toggle-real-return" />
+                <span class="switch-slider"></span>
+              </label>
+            </div>
+
+            <div class="returns-period-grid" id="detail-returns-grid">
+              <div class="ret-period-cell">
+                <strong id="ret-1m" class="ret-val">0,00%</strong>
+                <span>1 mês</span>
+              </div>
+              <div class="ret-period-cell">
+                <strong id="ret-3m" class="ret-val">0,00%</strong>
+                <span>3 meses</span>
+              </div>
+              <div class="ret-period-cell">
+                <strong id="ret-1a" class="ret-val">0,00%</strong>
+                <span>1 ano</span>
+              </div>
+              <div class="ret-period-cell">
+                <strong id="ret-2a" class="ret-val">0,00%</strong>
+                <span>2 anos</span>
+              </div>
+              <div class="ret-period-cell">
+                <strong id="ret-5a" class="ret-val">0,00%</strong>
+                <span>5 anos</span>
+              </div>
+              <div class="ret-period-cell">
+                <strong id="ret-10a" class="ret-val">0,00%</strong>
+                <span>10 anos</span>
+              </div>
+            </div>
+
+            <div class="adjusted-note-box">
+              <span class="note-doc-icon"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg></span>
+              <p>Rentabilidade ajustada por grupamentos, desdobramentos, bonificações e proventos.</p>
+            </div>
+          </div>
+        </div>
+
+        <div id="dtab-posicao" class="detail-tab-pane">
+          <div class="card" id="detail-my-position-card"></div>
+        </div>
+
+        <div id="dtab-proventos" class="detail-tab-pane">
+          <div class="card" id="detail-asset-proventos-card"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: INSIGHTS -->
+      <section id="view-insights" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-insights" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
           <div>
-            <span class="text-xs uppercase tracking-wider text-slate-400 font-bold">Índice de Equilíbrio</span>
-            <div class="flex items-baseline gap-2 mt-1">
-              <span id="insight-score-value" class="text-3xl font-extrabold text-inv-gold">0</span>
-              <span class="text-sm text-slate-400">/ 100 pts</span>
-            </div>
-            <p id="insight-score-desc" class="text-xs text-slate-300 mt-1">Adicione ativos para gerar o diagnóstico completo.</p>
-          </div>
-          <div class="w-14 h-14 rounded-2xl bg-slate-800 flex items-center justify-center text-inv-gold">
-            <i data-lucide="sparkles" class="w-7 h-7"></i>
+            <h1 class="insights-main-title">Insights</h1>
+            <p class="insights-main-sub">Acompanhamento diário da sua carteira</p>
           </div>
         </div>
 
-        <div id="insights-cards-list" class="grid grid-cols-1 lg:grid-cols-2 gap-3"></div>
+        <!-- Push Permission Banner (Mobile / PWA) -->
+        <div id="push-permission-banner" class="ins-card ins-push-banner">
+          <div class="ins-row-between">
+            <div class="ins-icon-text-row">
+              <span class="ins-circle-icon ins-circle-gold">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+              </span>
+              <div>
+                <div class="ins-card-title">Alertas Push no Celular</div>
+                <div id="push-status-text" class="ins-card-sub">Ative para receber notificações na tela bloqueada</div>
+              </div>
+            </div>
+            <button type="button" id="btn-enable-mobile-push" class="ins-pill-btn-dark">Ativar</button>
+          </div>
+        </div>
+
+        <!-- Card 1: Relatório da carteira -->
+        <div class="ins-card">
+          <div class="ins-row-between">
+            <div class="ins-icon-text-row">
+              <span class="ins-circle-icon ins-circle-gold">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>
+              </span>
+              <div>
+                <div class="ins-card-title">Relatório da carteira</div>
+                <div class="ins-card-sub">Toda segunda-feira, às 14h</div>
+              </div>
+            </div>
+            <label class="ios-switch" aria-label="Relatório toda segunda-feira às 14h">
+              <input type="checkbox" id="toggle-ins-weekly-report" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+          <div class="ins-report-actions-row">
+            <button type="button" id="btn-open-weekly-report" class="ins-outline-pill-btn">Ver último relatório</button>
+            <button type="button" id="btn-test-push-now" class="ins-ghost-test-btn" title="Enviar notificação push de teste para o celular">Testar push</button>
+          </div>
+        </div>
+
+        <!-- Card 2: Mercado (Painel de monitoramento dos índices) -->
+        <div class="ins-card">
+          <div class="ins-row-between" style="margin-bottom: 12px;">
+            <div>
+              <div class="ins-card-title">Mercado</div>
+              <div class="ins-card-sub">Painel de monitoramento dos índices</div>
+            </div>
+            <button type="button" id="btn-open-market-panel" class="ins-link-arrow">Ver painel ›</button>
+          </div>
+          <div id="insights-mini-indices-grid" class="ins-mini-indices-grid"></div>
+        </div>
+
+        <!-- Card 3: Fechamento do mercado -->
+        <div class="ins-card">
+          <div class="ins-row-between">
+            <div class="ins-icon-text-row">
+              <span class="ins-circle-icon ins-circle-gray">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+              </span>
+              <div>
+                <div class="ins-card-title">Fechamento do mercado</div>
+                <div class="ins-card-sub">Resumo ao fim de cada pregão</div>
+              </div>
+            </div>
+            <label class="ios-switch" aria-label="Notificar fechamento do mercado">
+              <input type="checkbox" id="toggle-ins-market-close" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Card 4: Preço alvo -->
+        <div class="ins-card">
+          <div class="ins-row-between" style="margin-bottom: 12px;">
+            <div>
+              <div class="ins-card-title">Preço alvo</div>
+              <div class="ins-card-sub">Melhores empresas e sinal de compra ou venda</div>
+            </div>
+            <button type="button" id="btn-open-all-targets" class="ins-link-arrow">Ver todos ›</button>
+          </div>
+          <div id="insights-target-preview-list" class="ins-target-list"></div>
+        </div>
+
+        <!-- Card 5: Notificações -->
+        <div class="ins-card">
+          <div class="ins-card-title" style="margin-bottom: 14px;">Notificações</div>
+
+          <div class="ins-notif-row">
+            <div>
+              <div class="ins-notif-label">Variação dos ativos</div>
+              <div class="ins-card-sub">Sempre que um ativo da carteira oscilar</div>
+            </div>
+            <label class="ios-switch" aria-label="Notificar variação dos ativos">
+              <input type="checkbox" id="toggle-ins-asset-variation" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+
+          <div class="ins-notif-row">
+            <div>
+              <div class="ins-notif-label">Proventos</div>
+              <div class="ins-card-sub">Quando um ativo pagar proventos</div>
+            </div>
+            <label class="ios-switch" aria-label="Notificar proventos">
+              <input type="checkbox" id="toggle-ins-dividends" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+
+          <div class="ins-notif-row ins-notif-row-last">
+            <div>
+              <div class="ins-notif-label">Comprar ou vender</div>
+              <div class="ins-card-sub">Alertas de preço alvo</div>
+            </div>
+            <label class="ios-switch" aria-label="Alertas de preço alvo">
+              <input type="checkbox" id="toggle-ins-buy-sell" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <!-- Insights Dinâmicos da Carteira -->
+        <div class="ins-card">
+          <div class="ins-card-title" style="margin-bottom: 4px;">Radar Inteligente da Carteira</div>
+          <div class="ins-card-sub" style="margin-bottom: 12px;">Diagnóstico automático das suas posições e oportunidades</div>
+          <div id="insights-cards-container" class="insights-stack"></div>
+        </div>
       </section>
 
-      <!-- =============================================================== -->
-      <!-- VIEW 4: BUSCA & NOTÍCIAS DIÁRIAS                                -->
-      <!-- =============================================================== -->
-      <section id="view-busca" class="hidden space-y-4">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-          <div class="lg:col-span-5 bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 space-y-3">
-            <h1 class="text-lg font-extrabold text-slate-900">Buscar Ativos B3</h1>
-            <div class="flex gap-2">
-              <input type="text" id="input-search-ticker" placeholder="Ex: PETR4, WEGE3, MXRF11" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm uppercase font-semibold focus:outline-none focus:border-slate-900" />
-              <button id="btn-search-ticker" class="px-4 py-2.5 rounded-xl bg-inv-dark text-white text-xs font-bold">Buscar</button>
-            </div>
-            <div id="ticker-search-result" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3.5"></div>
-          </div>
-
-          <div class="lg:col-span-7 bg-white border border-slate-200/80 rounded-2xl p-4 lg:p-5 space-y-3">
-            <div class="flex items-center justify-between">
-              <h2 class="font-extrabold text-base text-slate-900">Últimas Notícias — Economia & Mercados</h2>
-              <span class="text-[11px] font-semibold text-emerald-600">Ao vivo</span>
-            </div>
-            <div id="busca-news-list" class="divide-y divide-slate-100"></div>
-          </div>
-        </div>
-      </section>
-
-      <!-- =============================================================== -->
-      <!-- VIEW 5: MENU (IDÊNTICO ÀS IMAGENS 1, 2 E 3 ENVIADAS)            -->
-      <!-- =============================================================== -->
-      <section id="view-menu" class="hidden max-w-2xl mx-auto">
-
-        <!-- SUBTELA A: MENU PRINCIPAL (IMAGENS 1 E 2) -->
-        <div id="menu-main-panel" class="bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-6">
-          <!-- Topo Voltar -->
-          <div class="flex items-center justify-between">
-            <button onclick="window.switchMainView('home')" class="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800">
-              <i data-lucide="arrow-left" class="w-5 h-5"></i>
-            </button>
-            <span class="text-xs font-bold text-slate-400">Menu</span>
-            <div class="w-9"></div>
-          </div>
-
-          <!-- Bloco MINHA CONTA (Imagem 1) -->
-          <div class="space-y-3">
-            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400">MINHA CONTA</p>
-
-            <div class="flex items-center gap-3.5">
-              <div id="menu-user-avatar" class="w-16 h-16 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center text-lg font-extrabold text-slate-700 shrink-0 border border-slate-200">
-                IT
-              </div>
-              <div class="flex-1 min-w-0">
-                <div class="flex items-center justify-between">
-                  <div class="min-w-0">
-                    <h2 id="menu-user-name" class="font-extrabold text-base text-slate-900 truncate">Investidor</h2>
-                    <p id="menu-user-email" class="text-xs text-slate-500 truncate">--</p>
-                  </div>
-                  <button id="btn-go-account-settings" class="p-1.5 text-slate-400 hover:text-slate-900">
-                    <i data-lucide="chevron-right" class="w-5 h-5"></i>
-                  </button>
-                </div>
-
-                <span class="mt-2 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold">
-                  <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-600"></i>
-                  <span>Uso Pessoal • Sincronizado</span>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          <!-- Bloco FERRAMENTAS (Imagens 1 e 2) -->
-          <div class="space-y-1">
-            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400 mb-2">FERRAMENTAS</p>
-
-            <div class="divide-y divide-slate-100">
-              <button onclick="window.switchMainView('carteira')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="wallet" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Minha Carteira</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button onclick="window.switchMainView('busca')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="search" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Buscar Ativos</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button onclick="window.switchMainView('insights')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="heart" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Favoritos & Insights</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button onclick="window.switchMainView('busca')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="newspaper" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Últimas Notícias</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button onclick="window.goToDividends()" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="calendar" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Agenda de Dividendos</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-open-wallets-from-menu" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="badge-check" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Minhas Carteiras</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-open-targets-modal" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="target" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Metas de Alocação (%)</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button onclick="window.openQuickClassFilter('Ações')" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="award" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Rankings</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-open-calculators" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="calculator" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Calculadoras</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-open-beginner-guide" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="help-circle" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Guia do Iniciante</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Bloco MAIS OPÇÕES (Imagem 2) -->
-          <div class="space-y-1 pt-2">
-            <p class="text-[11px] font-extrabold tracking-wider uppercase text-slate-400 mb-2">MAIS OPÇÕES</p>
-
-            <div class="divide-y divide-slate-100">
-              <button id="btn-menu-notifications" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="bell" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Notificações</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-menu-account-settings-2" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="info" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Configurações de Conta</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-menu-support" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="life-buoy" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Suporte</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-
-              <button id="btn-menu-about" class="w-full py-3.5 flex items-center justify-between hover:bg-slate-50 px-1 rounded-lg transition">
-                <div class="flex items-center gap-3.5">
-                  <i data-lucide="info" class="w-5 h-5 text-slate-500"></i>
-                  <span class="text-sm font-semibold text-slate-800">Sobre o Investe10</span>
-                </div>
-                <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              </button>
-            </div>
-          </div>
-
-          <!-- Importação B3 & Token Brapi -->
-          <div class="pt-3 border-t border-slate-100 space-y-3">
-            <label class="w-full py-3 px-4 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 flex items-center justify-between cursor-pointer">
-              <div class="flex items-center gap-2.5">
-                <i data-lucide="file-spreadsheet" class="w-5 h-5 text-emerald-600"></i>
-                <span class="text-xs font-bold text-slate-800">Importar Planilha da B3 (.xlsx / .csv)</span>
-              </div>
-              <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
-              <input type="file" id="input-b3-file" accept=".xlsx,.xls,.csv" class="hidden" />
-            </label>
-
-            <div class="flex gap-2">
-              <input type="text" id="cfg-brapi-token" placeholder="Token gratuito Brapi.dev (Cotações B3)" class="flex-1 bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs" />
-              <button id="btn-save-brapi" class="px-4 py-2 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- SUBTELA B: CONFIGURAÇÕES DE CONTA (IMAGEM 3 ENVIADA) -->
-        <div id="menu-account-settings-panel" class="hidden bg-white border border-slate-200/80 rounded-3xl p-5 shadow-xs space-y-5">
-          <!-- Header Voltar + Título -->
-          <div class="flex items-center gap-3">
-            <button id="btn-back-to-menu" class="w-9 h-9 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-800">
-              <i data-lucide="arrow-left" class="w-5 h-5"></i>
-            </button>
-            <h2 class="text-base font-extrabold text-slate-900">Configurações de Conta</h2>
-          </div>
-
-          <!-- Avatar Central com Lápis + E-mail (Imagem 3) -->
-          <div class="flex flex-col items-center gap-2 pt-1">
-            <label for="settings-photo-input" class="relative cursor-pointer">
-              <div id="settings-avatar-preview" class="w-20 h-20 rounded-full bg-slate-200 overflow-hidden flex items-center justify-center text-xl font-extrabold text-slate-700 border border-slate-200">
-                IT
-              </div>
-              <div class="absolute bottom-0 right-0 w-6 h-6 rounded-full bg-[#23262b] text-white flex items-center justify-center border-2 border-white shadow">
-                <i data-lucide="pencil" class="w-3 h-3"></i>
-              </div>
-            </label>
-            <input type="file" id="settings-photo-input" accept="image/*" class="hidden" />
-            <p id="settings-user-email" class="text-xs font-semibold text-slate-600">--</p>
-          </div>
-
-          <!-- Meus dados + Editar (Imagem 3) -->
-          <div class="space-y-3">
-            <div class="flex items-center justify-between">
-              <h3 class="font-extrabold text-sm text-slate-900">Meus dados</h3>
-              <button type="button" id="btn-save-account-data" class="text-xs font-bold text-slate-800 hover:text-inv-gold">Salvar dados</button>
-            </div>
-
-            <div>
-              <label class="block text-xs text-slate-400 mb-1">Nome completo</label>
-              <input type="text" id="settings-fullname" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-            </div>
-
-            <div>
-              <label class="block text-xs text-slate-400 mb-1">Celular</label>
-              <input type="tel" id="settings-phone" placeholder="(11) 99999-9999" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-            </div>
-          </div>
-
-          <!-- 5 Toggles idênticos à Imagem 3 -->
-          <div class="space-y-3.5 pt-2">
-            <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-slate-600">Manter conectado</span>
-              <label class="inv-switch">
-                <input type="checkbox" id="toggle-keep-connected" checked />
-                <span class="inv-slider"></span>
-              </label>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-slate-600">Biometria</span>
-              <label class="inv-switch">
-                <input type="checkbox" id="toggle-biometry" />
-                <span class="inv-slider"></span>
-              </label>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-slate-600">Receber notificações de proventos</span>
-              <label class="inv-switch">
-                <input type="checkbox" id="toggle-notif-dividends" checked />
-                <span class="inv-slider"></span>
-              </label>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-slate-600">Receber notificações de notícias</span>
-              <label class="inv-switch">
-                <input type="checkbox" id="toggle-notif-news" checked />
-                <span class="inv-slider"></span>
-              </label>
-            </div>
-            <div class="flex items-center justify-between">
-              <span class="text-sm font-medium text-slate-600">Receber notificações de comentários</span>
-              <label class="inv-switch">
-                <input type="checkbox" id="toggle-notif-comments" />
-                <span class="inv-slider"></span>
-              </label>
-            </div>
-          </div>
-
-          <!-- Exportar Backup JSON da Conta -->
-          <button id="btn-export-backup" class="w-full py-3.5 px-4 rounded-xl border border-slate-200 hover:bg-slate-50 flex items-center justify-between transition">
-            <div class="flex items-center gap-2.5 text-sm font-semibold text-slate-800">
-              <i data-lucide="download" class="w-4 h-4 text-slate-700"></i>
-              <span>Exportar backup dos meus dados (.json)</span>
-            </div>
-            <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400"></i>
+      <!-- SUB-VIEW: MERCADO (PAINEL DE MONITORAMENTO BRASIL / EUA) -->
+      <section id="view-insights-market" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-market" class="back-icon-btn" aria-label="Voltar para Insights">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
           </button>
+          <div>
+            <h1 class="insights-main-title">Mercado</h1>
+            <p class="insights-main-sub">Painel de monitoramento</p>
+          </div>
+        </div>
 
-          <!-- Sair da Conta Google -->
-          <button id="btn-logout-google" class="w-full py-3 rounded-xl border border-rose-200 hover:bg-rose-50 text-xs font-bold text-rose-600 flex items-center justify-center gap-2 transition">
-            <i data-lucide="log-out" class="w-4 h-4"></i>
-            Sair da conta Google
+        <div class="market-region-segment" role="tablist">
+          <button type="button" class="market-region-btn active" data-market-region="BR">Brasil</button>
+          <button type="button" class="market-region-btn" data-market-region="US">EUA</button>
+        </div>
+
+        <div class="market-period-pills">
+          <button type="button" class="mkt-period-pill active" data-mkt-period="1D">Hoje</button>
+          <button type="button" class="mkt-period-pill" data-mkt-period="7D">7D</button>
+          <button type="button" class="mkt-period-pill" data-mkt-period="1M">1M</button>
+          <button type="button" class="mkt-period-pill" data-mkt-period="12M">12M</button>
+        </div>
+
+        <div id="market-indices-cards-grid" class="market-indices-grid"></div>
+
+        <button type="button" id="btn-open-session-closing" class="ins-card ins-closing-banner-btn">
+          <div class="ins-icon-text-row">
+            <span class="ins-circle-icon ins-circle-gold">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline></svg>
+            </span>
+            <div style="text-align: left;">
+              <div id="market-closing-banner-title" class="ins-card-title">Fechamento do pregão</div>
+              <div class="ins-card-sub">Resumo do dia ao fim de cada pregão</div>
+            </div>
+          </div>
+          <span class="menu-tool-arrow">›</span>
+        </button>
+      </section>
+
+      <!-- SUB-VIEW: DETALHE DO ÍNDICE (IBOV, IFIX, IDIV, SMLL, IBrX 100, S&P 500, etc.) -->
+      <section id="view-insights-index-detail" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-index-detail" class="back-icon-btn" aria-label="Voltar para Mercado">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div>
+            <h1 id="idx-detail-code" class="insights-main-title">IBOV</h1>
+            <p id="idx-detail-subtitle" class="insights-main-sub">Ibovespa · Brasil</p>
+          </div>
+        </div>
+
+        <div class="market-period-pills" id="idx-detail-periods">
+          <button type="button" class="mkt-period-pill dark-pill active" data-idx-period="1D">Hoje</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-idx-period="7D">7D</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-idx-period="1M">1M</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-idx-period="12M">12M</button>
+        </div>
+
+        <div class="idx-detail-chart-card">
+          <div id="idx-detail-points" class="idx-detail-points">176.573</div>
+          <div id="idx-detail-change" class="idx-detail-change neg">▼ 0,13%</div>
+          <div id="idx-detail-svg-wrap" class="idx-detail-svg-wrap"></div>
+        </div>
+
+        <div class="ins-card">
+          <div class="ins-card-title" style="margin-bottom: 14px;">Resumo do pregão</div>
+          <div class="idx-session-grid">
+            <div>
+              <div class="idx-session-label">Abertura</div>
+              <div id="idx-stat-open" class="idx-session-val">—</div>
+            </div>
+            <div>
+              <div class="idx-session-label">Fechamento anterior</div>
+              <div id="idx-stat-prev" class="idx-session-val">—</div>
+            </div>
+            <div>
+              <div class="idx-session-label">Máxima do dia</div>
+              <div id="idx-stat-high" class="idx-session-val">—</div>
+            </div>
+            <div>
+              <div class="idx-session-label">Mínima do dia</div>
+              <div id="idx-stat-low" class="idx-session-val">—</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="ins-card">
+          <div class="ins-row-between">
+            <div>
+              <div class="ins-card-title">Avisar variações</div>
+              <div id="idx-notify-sub" class="ins-card-sub">Notificar quando o IBOV oscilar</div>
+            </div>
+            <label class="ios-switch" aria-label="Avisar variações deste índice">
+              <input type="checkbox" id="toggle-idx-single-notify" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: PREÇO ALVO (MELHORES EMPRESAS E SINAL DE COMPRA/VENDA) -->
+      <section id="view-insights-targets" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-targets" class="back-icon-btn" aria-label="Voltar para Insights">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Preço alvo</h1>
+            <p class="insights-main-sub">Melhores empresas e sinal de compra ou venda</p>
+          </div>
+        </div>
+
+        <div class="market-period-pills" id="targets-filter-pills">
+          <button type="button" class="mkt-period-pill dark-pill active" data-target-filter="TODOS">Todos</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-target-filter="Comprar">Comprar</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-target-filter="Manter">Manter</button>
+          <button type="button" class="mkt-period-pill dark-pill" data-target-filter="Vender">Vender</button>
+        </div>
+
+        <div class="ins-card">
+          <div id="insights-all-targets-list" class="ins-target-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: RANKINGS HUB (CLASSES + GRID 2x2 DE CATEGORIAS) -->
+      <section id="view-rankings" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-from-rankings" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Rankings</h2>
+        </div>
+
+        <div class="tabs-scroll" id="rankings-class-pills">
+          <button class="tab-pill active" data-rclass="acoes"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg><span>Ações</span></button>
+          <button class="tab-pill" data-rclass="fiis"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"></rect><path d="M9 22v-4h6v4"></path><path d="M8 6h.01M16 6h.01M12 6h.01M12 10h.01M12 14h.01M16 10h.01M16 14h.01M8 10h.01M8 14h.01"></path></svg><span>FIIs</span></button>
+          <button class="tab-pill" data-rclass="stocks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg><span>Stocks</span></button>
+          <button class="tab-pill" data-rclass="bdrs"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg><span>BDRs</span></button>
+          <button class="tab-pill" data-rclass="cripto"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg><span>Criptomoedas</span></button>
+        </div>
+
+        <div id="rankings-category-grid" class="rankings-tiles-grid"></div>
+      </section>
+
+      <!-- SUB-VIEW: RANKING DETALHADO (TABELA COMPLETA COM COLUNAS FUNDAMENTALISTAS, SETORES E FILTROS) -->
+      <section id="view-ranking-detail" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-from-ranking-detail" class="back-icon-btn" aria-label="Voltar para Rankings">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div style="margin-right:auto;">
+            <h2 id="ranking-detail-title" style="margin-right:0;">Nunca Tiveram Prejuízo</h2>
+            <p id="ranking-detail-subtitle" class="muted-sub">Ordenado por critério do ranking</p>
+          </div>
+        </div>
+
+        <div class="ranking-controls-bar">
+          <div class="ranking-select-pill-wrap">
+            <span class="ranking-ctrl-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21.21 15.89A10 10 0 1 1 8 2.83"></path><path d="M22 12A10 10 0 0 0 12 2v10z"></path></svg></span>
+            <select id="ranking-sector-select" class="ranking-ctrl-select" aria-label="Filtrar por setor">
+              <option value="TODOS">Todos os setores</option>
+            </select>
+          </div>
+
+          <button type="button" id="btn-toggle-ranking-columns" class="ranking-ctrl-btn">
+            <span class="ranking-ctrl-icon"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg></span>
+            <span>Filtros e Colunas</span>
+            <span style="font-size:11px;">▾</span>
           </button>
         </div>
+
+        <!-- PAINEL COLAPSÁVEL DE FILTROS E COLUNAS -->
+        <div id="ranking-columns-drawer" class="card ranking-drawer hidden">
+          <div class="card-row-between" style="margin-bottom:10px;">
+            <h3 class="section-subtitle" style="margin-bottom:0; font-size:14px;">Colunas visíveis & Busca</h3>
+            <button type="button" id="btn-reset-ranking-filters" class="link-subtle">Restaurar</button>
+          </div>
+          <input type="search" id="ranking-search-input" class="input-field" placeholder="Filtrar ticker ou empresa..." style="margin-bottom:10px; height:38px; font-size:13px;" />
+          <div id="ranking-columns-chips" class="ranking-col-chips-wrap"></div>
+        </div>
+
+        <!-- TABELA HORIZONTAL COM COLUNA ATIVO FIXA À ESQUERDA -->
+        <div class="card table-card-flush ranking-table-wrapper">
+          <div class="ranking-scroll-container" id="ranking-scroll-container">
+            <table class="ranking-data-table" id="ranking-data-table">
+              <thead id="ranking-table-head"></thead>
+              <tbody id="ranking-table-body"></tbody>
+            </table>
+          </div>
+        </div>
       </section>
 
+
+      <!-- VIEW: BUSCA -->
+      <section id="view-busca" class="view-section">
+        <div class="card">
+          <h2 class="section-subtitle">Explorar Ativos (B3, Tesouro & EUA)</h2>
+          <input type="search" id="global-search-input" class="input-field" placeholder="Buscar ticker ou empresa (ex: PETR3, TAEE11, IVVB11)..." />
+          <div id="global-search-results" class="search-results-list"></div>
+        </div>
+      </section>
+
+      <!-- VIEW: MENU -->
+      <section id="view-menu" class="view-section menu-clean-view">
+        <div class="menu-back-header">
+          <button id="btn-back-from-menu" class="back-icon-btn" aria-label="Voltar para Home">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+        </div>
+
+        <div class="menu-profile-top-row" id="btn-open-account-settings" role="button" tabindex="0">
+          <img id="menu-avatar" src="" alt="Foto" class="menu-avatar-lg" />
+          <div class="menu-pro-pill">
+            <svg class="crown-svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M2 7l4.5 4.5L12 5l5.5 6.5L22 7l-2 11H4L2 7z"></path>
+              <line x1="4" y1="21" x2="20" y2="21"></line>
+            </svg>
+            <span id="menu-user-name">Investidor</span>
+          </div>
+          <span id="menu-user-email" class="hidden"></span>
+          <span class="menu-profile-chevron">›</span>
+        </div>
+
+        <hr class="menu-divider" />
+
+        <div class="menu-section-label">FERRAMENTAS</div>
+
+        <div class="menu-tools-list">
+          <button type="button" class="menu-tool-row" data-menu-tool="carteira">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+            </span>
+            <span class="menu-tool-label">Minha Carteira</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="busca">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            </span>
+            <span class="menu-tool-label">Buscar Ativos</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row menu-tool-featured" data-menu-tool="insights-hub">
+            <span class="menu-tool-icon menu-tool-icon-gold">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
+            </span>
+            <span class="menu-tool-label menu-tool-label-bold">Insights</span>
+            <span class="menu-badge-novo">Novo</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="favoritos">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>
+            </span>
+            <span class="menu-tool-label">Favoritos</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="noticias">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="2"></rect><rect x="7" y="8" width="4" height="5"></rect><line x1="14" y1="9" x2="18" y2="9"></line><line x1="14" y1="13" x2="18" y2="13"></line><line x1="7" y1="16" x2="18" y2="16"></line></svg>
+            </span>
+            <span class="menu-tool-label">Últimas Notícias</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="agenda">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line><text x="12" y="18" text-anchor="middle" font-size="7" fill="currentColor" stroke="none">12</text></svg>
+            </span>
+            <span class="menu-tool-label">Agenda de Dividendos</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="recomendadas">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 2l2.4 2.4L17.8 4l.4 3.4L21 9.8l-1.8 2.9.8 3.3-3.2 1.1-1.4 3.1-3.4-.6-3.4.6-1.4-3.1-3.2-1.1.8-3.3L3 9.8l2.8-2.4.4-3.4 3.4.4L12 2z"></path><polyline points="9 12 11 14 15 10"></polyline></svg>
+            </span>
+            <span class="menu-tool-label">Carteiras Recomendadas</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="insights">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"></polygon></svg>
+            </span>
+            <span class="menu-tool-label">Insights da Carteira</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="rankings">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="9" r="5"></circle><path d="M9.5 13.5L8 21l4-2 4 2-1.5-7.5"></path><text x="12" y="11" text-anchor="middle" font-size="6.5" fill="currentColor" stroke="none">1</text></svg>
+            </span>
+            <span class="menu-tool-label">Rankings</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="calculadoras">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="4" y="2" width="16" height="20" rx="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="8" y1="10" x2="8" y2="10.01"></line><line x1="12" y1="10" x2="12" y2="10.01"></line><line x1="16" y1="10" x2="16" y2="10.01"></line><line x1="8" y1="14" x2="8" y2="14.01"></line><line x1="12" y1="14" x2="12" y2="14.01"></line><line x1="16" y1="14" x2="16" y2="14.01"></line><line x1="8" y1="18" x2="12" y2="18"></line><line x1="16" y1="18" x2="16" y2="18.01"></line></svg>
+            </span>
+            <span class="menu-tool-label">Calculadoras</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="guia">
+            <span class="menu-tool-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9.5"></circle><path d="M9.2 9.2a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.6-2.6 2.6"></path><line x1="12" y1="16.5" x2="12.01" y2="16.5"></line></svg>
+            </span>
+            <span class="menu-tool-label">Guia do Iniciante</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+        </div>
+
+        <div class="menu-portfolios-block">
+          <div class="menu-section-label" style="margin-top: 22px;">CARTEIRAS</div>
+          <div class="add-portfolio-row" style="margin-top: 8px;">
+            <input type="text" id="new-portfolio-name" class="input-field" placeholder="Nova carteira (ex: XP Internacional)" />
+            <button id="btn-create-portfolio" class="btn-dark-sm">Criar</button>
+          </div>
+          <div id="portfolios-manage-list" class="simple-list"></div>
+        </div>
+
+        <button id="btn-logout-mobile" class="btn-danger-outline" style="margin-top: 20px;">Sair da conta</button>
+      </section>
+
+      <!-- SUB-VIEW: CONFIGURAÇÕES DE CONTA -->
+      <section id="view-account-settings" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-from-account" class="back-icon-btn" aria-label="Voltar para Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Configurações de Conta</h2>
+        </div>
+
+        <div class="account-avatar-center">
+          <label class="account-avatar-edit-wrap" for="account-photo-input" title="Alterar foto">
+            <img id="account-settings-avatar" src="" alt="Avatar" />
+            <span class="edit-badge-circle"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"></path></svg></span>
+            <input type="file" id="account-photo-input" accept="image/*" class="hidden" />
+          </label>
+          <p id="account-settings-email" class="account-email-text">email@gmail.com</p>
+        </div>
+
+        <div class="card">
+          <div class="card-row-between" style="margin-bottom: 12px;">
+            <h3 class="section-subtitle" style="margin-bottom:0;">Meus dados</h3>
+            <button type="button" id="btn-save-account-data" class="link-subtle" style="color: var(--text);">Salvar</button>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 12px;">
+            <label for="acc-full-name">Nome completo</label>
+            <input type="text" id="acc-full-name" class="input-field" placeholder="Seu nome completo" />
+          </div>
+
+          <div class="form-group">
+            <label for="acc-phone">Celular</label>
+            <input type="tel" id="acc-phone" class="input-field" placeholder="(11) 99999-9999" />
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="settings-toggle-row">
+            <span>Manter conectado</span>
+            <label class="switch-inline">
+              <input type="checkbox" id="pref-keep-logged" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+          <div class="settings-toggle-row">
+            <span>Biometria</span>
+            <label class="switch-inline">
+              <input type="checkbox" id="pref-biometry" />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+          <div class="settings-toggle-row">
+            <span>Receber notificações de proventos</span>
+            <label class="switch-inline">
+              <input type="checkbox" id="pref-notif-dividends" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+          <div class="settings-toggle-row">
+            <span>Receber notificações de notícias</span>
+            <label class="switch-inline">
+              <input type="checkbox" id="pref-notif-news" checked />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+          <div class="settings-toggle-row">
+            <span>Receber notificações de comentários</span>
+            <label class="switch-inline">
+              <input type="checkbox" id="pref-notif-comments" />
+              <span class="switch-slider"></span>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: FAVORITOS -->
+      <section id="view-favorites" class="view-section">
+        <div class="subview-header">
+          <button class="back-icon-btn" data-back-menu="true" aria-label="Voltar para Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Favoritos</h2>
+        </div>
+        <div class="card">
+          <p class="muted-sub" style="margin-bottom: 10px;">Ativos marcados nos favoritos para acompanhamento rápido.</p>
+          <div id="favorites-list-container"></div>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: ÚLTIMAS NOTÍCIAS (G1, Valor Money, InfoMoney, CNN Brasil) -->
+      <section id="view-latest-news" class="view-section">
+        <div class="subview-header">
+          <button class="back-icon-btn" id="btn-back-from-latest-news" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Últimas Notícias</h2>
+          <button id="btn-refresh-news" class="refresh-quotes-btn" title="Atualizar notícias">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <polyline points="1 20 1 14 7 14"></polyline>
+              <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
+            </svg>
+            <span>Atualizar</span>
+          </button>
+        </div>
+
+        <!-- FILTROS DE PORTAIS -->
+        <div class="tabs-scroll" id="news-source-pills">
+          <button class="tab-pill active" data-news-source="TODAS">Todas as fontes</button>
+          <button class="tab-pill" data-news-source="G1">G1</button>
+          <button class="tab-pill" data-news-source="VALOR">Valor Money</button>
+          <button class="tab-pill" data-news-source="INFOMONEY">InfoMoney</button>
+          <button class="tab-pill" data-news-source="CNN">CNN Brasil</button>
+        </div>
+
+        <div id="menu-news-list" class="news-cards-stack"></div>
+      </section>
+
+      <!-- SUB-VIEW: CARTEIRAS RECOMENDADAS -->
+      <section id="view-recommended-portfolios" class="view-section">
+        <div class="subview-header">
+          <button class="back-icon-btn" data-back-menu="true" aria-label="Voltar para Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Carteiras Recomendadas</h2>
+        </div>
+        <div id="recommended-portfolios-list" class="category-cards-stack"></div>
+      </section>
+
+      <!-- SUB-VIEW: CALCULADORAS GRID 2x2 -->
+      <section id="view-calculators" class="view-section">
+        <div class="subview-header">
+          <button class="back-icon-btn" data-back-menu="true" aria-label="Voltar para Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Calculadoras</h2>
+        </div>
+
+        <div class="calc-grid-2x2">
+          <button class="calc-tile-card" data-open-calc="primeiro-milhao">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <rect x="4" y="14" width="6" height="4" rx="1"></rect>
+                <rect x="14" y="14" width="6" height="4" rx="1"></rect>
+                <rect x="9" y="8" width="6" height="4" rx="1"></rect>
+                <line x1="12" y1="3" x2="12" y2="5"></line>
+                <line x1="7" y1="5" x2="8.5" y2="6.5"></line>
+                <line x1="17" y1="5" x2="15.5" y2="6.5"></line>
+              </svg>
+            </div>
+            <span>Primeiro milhão</span>
+          </button>
+
+          <button class="calc-tile-card" data-open-calc="juros-simples">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <polygon points="12 3 3 8 21 8 12 3"></polygon>
+                <line x1="6" y1="8" x2="6" y2="17"></line>
+                <line x1="10" y1="8" x2="10" y2="17"></line>
+                <line x1="4" y1="17" x2="12" y2="17"></line>
+                <line x1="15" y1="17" x2="20" y2="12"></line>
+                <circle cx="15.5" cy="12.5" r="1"></circle>
+                <circle cx="19.5" cy="16.5" r="1"></circle>
+              </svg>
+            </div>
+            <span>Juros simples</span>
+          </button>
+
+          <button class="calc-tile-card" data-open-calc="juros-compostos">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <polyline points="4 4 4 20 20 20"></polyline>
+                <path d="M7 16c4 0 7-3 9-8"></path>
+                <polyline points="13 8 16 8 16 11"></polyline>
+              </svg>
+            </div>
+            <span>Juros compostos</span>
+          </button>
+
+          <button class="calc-tile-card" data-open-calc="porcentagem">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                <rect x="4" y="4" width="16" height="16" rx="3"></rect>
+                <line x1="9" y1="15" x2="15" y2="9"></line>
+                <circle cx="9.5" cy="9.5" r="1"></circle>
+                <circle cx="14.5" cy="14.5" r="1"></circle>
+              </svg>
+            </div>
+            <span>Porcentagem</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: DETALHE DA CALCULADORA -->
+      <section id="view-calculator-detail" class="view-section">
+        <div class="subview-header">
+          <button id="btn-back-from-calc-detail" class="back-icon-btn" aria-label="Voltar para Calculadoras">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2 id="calc-detail-title">Meu Primeiro Milhão</h2>
+        </div>
+
+        <!-- 1. MEU PRIMEIRO MILHÃO -->
+        <div id="calc-pane-primeiro-milhao" class="calc-pane">
+          <div class="segmented-control calc-mode-seg">
+            <button type="button" class="seg-btn active" data-pm-mode="tempo">Tempo de<br>investimento</button>
+            <button type="button" class="seg-btn" data-pm-mode="valor">Valor mensal<br>necessário</button>
+          </div>
+
+          <div class="calc-form-stack">
+            <div class="form-group">
+              <label for="pm-initial">Quanto você já tem guardado e investido?</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="pm-initial" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="pm-rate">Taxa de juros</label>
+              <div class="rate-period-row">
+                <div class="prefix-input-box">
+                  <span class="input-prefix">%</span>
+                  <input type="text" id="pm-rate" inputmode="decimal" placeholder="0.0" value="0.0" />
+                </div>
+                <select id="pm-rate-period" class="input-field calc-select-period">
+                  <option value="mensal">Mensal</option>
+                  <option value="anual">Anual</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group" id="pm-group-monthly">
+              <label for="pm-monthly">Valor de investimento Mensal</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="pm-monthly" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <div class="form-group hidden" id="pm-group-years">
+              <label for="pm-years">Em quanto tempo (anos) quer atingir R$ 1 milhão?</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">Anos</span>
+                <input type="number" id="pm-years" min="1" max="80" placeholder="10" value="10" />
+              </div>
+            </div>
+
+            <button type="button" id="btn-calc-pm" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+            <button type="button" id="btn-clear-pm" class="btn-clear-link">Limpar</button>
+          </div>
+
+          <div id="pm-result-card" class="card calc-result-card hidden"></div>
+        </div>
+
+        <!-- 2. JUROS SIMPLES -->
+        <div id="calc-pane-juros-simples" class="calc-pane hidden">
+          <div class="calc-form-stack">
+            <div class="form-group">
+              <label for="js-initial">Valor inicial</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="js-initial" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="js-rate">Taxa de juros</label>
+              <div class="rate-period-row">
+                <div class="prefix-input-box">
+                  <span class="input-prefix">%</span>
+                  <input type="text" id="js-rate" inputmode="decimal" placeholder="0.0" value="0.0" />
+                </div>
+                <select id="js-rate-period" class="input-field calc-select-period">
+                  <option value="mensal">Mensal</option>
+                  <option value="anual">Anual</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="js-time">Período</label>
+              <div class="rate-period-row">
+                <div class="prefix-input-box">
+                  <input type="number" id="js-time" min="1" placeholder="12" value="12" />
+                </div>
+                <select id="js-time-unit" class="input-field calc-select-period">
+                  <option value="meses">Meses</option>
+                  <option value="anos">Anos</option>
+                </select>
+              </div>
+            </div>
+
+            <button type="button" id="btn-calc-js" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+            <button type="button" id="btn-clear-js" class="btn-clear-link">Limpar</button>
+          </div>
+
+          <div id="js-result-card" class="card calc-result-card hidden"></div>
+        </div>
+
+        <!-- 3. JUROS COMPOSTOS -->
+        <div id="calc-pane-juros-compostos" class="calc-pane hidden">
+          <div class="calc-form-stack">
+            <div class="form-group">
+              <label for="jc-initial">Valor inicial</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="jc-initial" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="jc-monthly">Valor mensal</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="jc-monthly" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="jc-rate">Taxa de juros</label>
+              <div class="rate-period-row">
+                <div class="prefix-input-box">
+                  <span class="input-prefix">%</span>
+                  <input type="text" id="jc-rate" inputmode="decimal" placeholder="0.0" value="0.0" />
+                </div>
+                <select id="jc-rate-period" class="input-field calc-select-period">
+                  <option value="mensal">Mensal</option>
+                  <option value="anual">Anual</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label for="jc-time">Período</label>
+              <div class="rate-period-row">
+                <div class="prefix-input-box">
+                  <input type="number" id="jc-time" min="1" placeholder="10" value="10" />
+                </div>
+                <select id="jc-time-unit" class="input-field calc-select-period">
+                  <option value="anos">Anos</option>
+                  <option value="meses">Meses</option>
+                </select>
+              </div>
+            </div>
+
+            <button type="button" id="btn-calc-jc" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+            <button type="button" id="btn-clear-jc" class="btn-clear-link">Limpar</button>
+          </div>
+
+          <div id="jc-result-card" class="card calc-result-card hidden"></div>
+        </div>
+
+        <!-- 4. PORCENTAGEM -->
+        <div id="calc-pane-porcentagem" class="calc-pane hidden">
+          <div class="segmented-control calc-mode-seg">
+            <button type="button" class="seg-btn active" data-pct-mode="of">Quanto é<br>X% de Y?</button>
+            <button type="button" class="seg-btn" data-pct-mode="var">Variação %<br>entre valores</button>
+          </div>
+
+          <div class="calc-form-stack">
+            <div class="form-group" id="pct-group-a">
+              <label id="pct-label-a" for="pct-val-a">Porcentagem (%)</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix" id="pct-prefix-a">%</span>
+                <input type="text" id="pct-val-a" inputmode="decimal" placeholder="0.0" value="0.0" />
+              </div>
+            </div>
+
+            <div class="form-group" id="pct-group-b">
+              <label id="pct-label-b" for="pct-val-b">Sobre o valor</label>
+              <div class="prefix-input-box">
+                <span class="input-prefix">R$</span>
+                <input type="text" id="pct-val-b" inputmode="decimal" placeholder="0,00" value="0,00" />
+              </div>
+            </div>
+
+            <button type="button" id="btn-calc-pct" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+            <button type="button" id="btn-clear-pct" class="btn-clear-link">Limpar</button>
+          </div>
+
+          <div id="pct-result-card" class="card calc-result-card hidden"></div>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: GUIA DO INICIANTE -->
+      <section id="view-beginner-guide" class="view-section">
+        <div class="subview-header">
+          <button class="back-icon-btn" data-back-menu="true" aria-label="Voltar para Menu">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h2>Guia do Iniciante</h2>
+        </div>
+
+        <div class="category-cards-stack">
+          <div class="card">
+            <h3 class="section-subtitle">1. Reserva de Emergência e Selic</h3>
+            <p class="muted-sub" style="line-height:1.5;">Antes de buscar maior retorno em renda variável, mantenha de 6 a 12 meses do seu custo de vida em liquidez diária (Tesouro Selic ou CDB 100% CDI).</p>
+          </div>
+          <div class="card">
+            <h3 class="section-subtitle">2. Ações e Indicadores Fundamentalistas</h3>
+            <p class="muted-sub" style="line-height:1.5;">Avalie P/L (preço sobre lucro), P/VP (preço sobre valor patrimonial), ROE (retorno sobre patrimônio líquido) e histórico consistente de Dividend Yield.</p>
+          </div>
+          <div class="card">
+            <h3 class="section-subtitle">3. Fundos Imobiliários (FIIs)</h3>
+            <p class="muted-sub" style="line-height:1.5;">FIIs distribuem rendimentos mensais isentos de IR para pessoa física. Combine fundos de tijolo (galpões, shoppings) e papel (CRI indexado ao CDI/IPCA).</p>
+          </div>
+          <div class="card">
+            <h3 class="section-subtitle">4. Data Com e Data de Pagamento</h3>
+            <p class="muted-sub" style="line-height:1.5;">Para receber dividendos ou JSCP, você precisa dormir comprado no ativo até o encerramento do pregão da Data Com. No dia seguinte (Data Ex), o valor é descontado da cotação.</p>
+          </div>
+          <div class="card">
+            <h3 class="section-subtitle">5. Rebalanceamento por Metas</h3>
+            <p class="muted-sub" style="line-height:1.5;">Defina percentuais ideais por classe na aba Metas da Carteira e direcione novos aportes para as classes que estiverem abaixo do objetivo.</p>
+          </div>
+        </div>
+      </section>
     </main>
 
-    <!-- ================================================================= -->
-    <!-- BOTTOM NAVIGATION BAR (MOBILE)                                    -->
-    <!-- ================================================================= -->
-    <nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200/90 px-2 pb-safe">
-      <div class="max-w-3xl mx-auto grid grid-cols-5 h-16">
-        <button data-nav="home" class="bottom-nav-btn active flex flex-col items-center justify-center gap-1 text-slate-900">
-          <i data-lucide="home" class="w-5 h-5"></i>
-          <span class="text-[11px] font-extrabold">Home</span>
-        </button>
-        <button data-nav="carteira" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
-          <i data-lucide="wallet" class="w-5 h-5"></i>
-          <span class="text-[11px] font-semibold">Carteira</span>
-        </button>
-        <button data-nav="insights" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
-          <i data-lucide="sparkles" class="w-5 h-5"></i>
-          <span class="text-[11px] font-semibold">Insights</span>
-        </button>
-        <button data-nav="busca" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
-          <i data-lucide="search" class="w-5 h-5"></i>
-          <span class="text-[11px] font-semibold">Busca</span>
-        </button>
-        <button data-nav="menu" class="bottom-nav-btn flex flex-col items-center justify-center gap-1 text-slate-400">
-          <i data-lucide="menu" class="w-5 h-5"></i>
-          <span class="text-[11px] font-semibold">Menu</span>
-        </button>
-      </div>
+    <!-- BOTTOM NAVIGATION MOBILE -->
+    <nav class="mobile-bottom-nav">
+      <button class="m-nav-item active" data-view="home">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>
+        <span>Home</span>
+      </button>
+      <button class="m-nav-item" data-view="carteira">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="5" width="20" height="14" rx="2"></rect><line x1="2" y1="10" x2="22" y2="10"></line></svg>
+        <span>Carteira</span>
+      </button>
+      <button class="m-nav-item" data-view="rankings">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="9" r="5"></circle><path d="M9.5 13.5L8 21l4-2 4 2-1.5-7.5"></path></svg>
+        <span>Ranking</span>
+      </button>
+      <button class="m-nav-item" data-view="insights">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>
+        <span>Insights</span>
+      </button>
+      <button class="m-nav-item" data-view="busca">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+        <span>Busca</span>
+      </button>
+      <button class="m-nav-item" data-view="menu">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
+        <span>Menu</span>
+      </button>
     </nav>
   </div>
 
-  <!-- =================================================================== -->
-  <!-- MODAL: ADICIONAR ATIVO (RESPONSIVO MOBILE + DESKTOP)                -->
-  <!-- =================================================================== -->
-  <div id="add-asset-modal" class="fixed inset-0 z-50 hidden bg-inv-bg lg:bg-black/40 lg:backdrop-blur-xs overflow-y-auto lg:flex lg:items-center lg:justify-center lg:p-4">
-    <div class="w-full max-w-lg mx-auto bg-inv-bg lg:bg-white lg:rounded-3xl lg:shadow-2xl px-4 py-4 lg:p-6 space-y-5">
-      <div class="flex items-center gap-3">
-        <button id="btn-close-add-asset" class="w-9 h-9 rounded-full hover:bg-slate-200/70 flex items-center justify-center text-slate-800">
-          <i data-lucide="arrow-left" class="w-5 h-5"></i>
+  <!-- MODAL ADICIONAR ATIVO -->
+  <div id="add-asset-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <button id="btn-close-add-modal" class="back-icon-btn" aria-label="Voltar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
         </button>
-        <h2 class="text-lg font-extrabold text-slate-900">Adicionar ativo</h2>
+        <h2>Adicionar ativo</h2>
       </div>
 
-      <div class="bg-slate-200/70 p-1 rounded-2xl grid grid-cols-2 gap-1">
-        <button type="button" id="btn-type-compra" class="py-2.5 rounded-xl bg-white shadow-xs font-bold text-sm text-slate-900 flex items-center justify-center gap-2 transition">
-          <i data-lucide="arrow-down-left" class="w-4 h-4 text-emerald-600"></i> Compra
-        </button>
-        <button type="button" id="btn-type-venda" class="py-2.5 rounded-xl font-semibold text-sm text-slate-600 flex items-center justify-center gap-2 transition">
-          <i data-lucide="arrow-up-right" class="w-4 h-4 text-rose-500"></i> Venda
-        </button>
+      <div class="segmented-control">
+        <button type="button" class="seg-btn active" data-op="compra"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="17" y1="7" x2="7" y2="17"></line><polyline points="17 17 7 17 7 7"></polyline></svg> Compra</button>
+        <button type="button" class="seg-btn" data-op="venda"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="7" y1="17" x2="17" y2="7"></line><polyline points="7 7 17 7 17 17"></polyline></svg> Venda</button>
       </div>
 
-      <form id="add-asset-form" class="space-y-4">
-        <input type="hidden" id="form-op-type" value="COMPRA" />
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1.5">Tipo de ativo</label>
-          <button type="button" id="btn-open-class-sheet" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-left text-sm font-bold text-slate-900 flex items-center justify-between">
-            <span id="selected-asset-class-label">Ações</span>
-            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-500"></i>
-          </button>
-        </div>
-
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1.5">Ativo (Ticker)</label>
-          <input type="text" id="form-ticker" required placeholder="Ex: TAEE11, PETR3, IVVB11, IPCA+2037" class="w-full bg-white border border-slate-200 rounded-xl px-4 py-3 text-sm font-bold uppercase text-slate-900 focus:outline-none focus:border-slate-900" />
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Data de compra</label>
-            <input type="date" id="form-date" required class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Quantidade</label>
-            <input type="number" step="any" id="form-qtd" required placeholder="0" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-          </div>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label id="form-price-label" class="block text-xs font-semibold text-slate-500 mb-1.5">Preço em R$</label>
-            <input type="number" step="any" id="form-price" required placeholder="0,00" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-          </div>
-          <div>
-            <label class="block text-xs font-semibold text-slate-500 mb-1.5">Outros custos</label>
-            <input type="number" step="any" id="form-costs" value="0" placeholder="0,00" class="w-full bg-white border border-slate-200 rounded-xl px-3.5 py-3 text-sm font-bold text-slate-900 focus:outline-none focus:border-slate-900" />
-          </div>
-        </div>
-
-        <div class="bg-slate-200/60 rounded-xl px-4 py-3.5 flex items-center justify-between">
-          <span class="text-sm font-bold text-slate-700">Valor total:</span>
-          <span id="form-total-preview" class="text-base font-extrabold text-slate-900">R$ 0,00</span>
-        </div>
-
-        <button type="submit" class="w-full bg-inv-dark hover:bg-slate-800 text-white font-bold text-sm py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-sm transition">
-          <i data-lucide="plus" class="w-4 h-4"></i>
-          Adicionar ativo
-        </button>
-      </form>
-    </div>
-  </div>
-
-  <!-- BOTTOM SHEET / MODAL: SELECIONE O TIPO DE ATIVO -->
-  <div id="class-sheet-modal" class="fixed inset-0 z-50 hidden items-end lg:items-center justify-center bg-black/40 backdrop-blur-xs">
-    <div class="bg-white w-full max-w-lg rounded-t-3xl lg:rounded-3xl p-5 max-h-[82vh] overflow-y-auto shadow-2xl">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-        <h3 class="font-extrabold text-base text-slate-900">Selecione o tipo de ativo</h3>
-        <button id="btn-close-class-sheet" class="p-1 text-slate-500 hover:text-slate-900">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div id="asset-classes-list" class="divide-y divide-slate-100 mt-2"></div>
-    </div>
-  </div>
-
-  <!-- BOTTOM SHEET / MODAL: TROCAR / CRIAR CARTEIRA (MULTI-WALLET) -->
-  <div id="wallet-sheet-modal" class="fixed inset-0 z-50 hidden items-end lg:items-center justify-center bg-black/40 backdrop-blur-xs">
-    <div class="bg-white w-full max-w-lg rounded-t-3xl lg:rounded-3xl p-5 max-h-[80vh] overflow-y-auto shadow-2xl space-y-4">
-      <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-        <h3 class="font-extrabold text-base text-slate-900">Minhas Carteiras</h3>
-        <button id="btn-close-wallet-sheet" class="p-1 text-slate-500 hover:text-slate-900">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div id="wallet-sheet-list" class="divide-y divide-slate-100"></div>
-      <button id="btn-new-wallet-from-sheet" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold flex items-center justify-center gap-1.5">
-        <i data-lucide="plus" class="w-4 h-4"></i>
-        Criar Nova Carteira
-      </button>
-    </div>
-  </div>
-
-  <!-- MODAL: NOVO PROVENTO -->
-  <div id="div-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-900">Lançar Provento</h3>
-        <button id="btn-close-div-modal" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <form id="form-new-dividend" class="space-y-3">
-        <div class="grid grid-cols-2 gap-2">
-          <input type="text" id="div-ticker" required placeholder="Ticker (ex: TAEE11)" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold uppercase" />
-          <select id="div-tipo" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
-            <option value="Dividendo">Dividendo</option>
-            <option value="JCP">JCP</option>
-            <option value="Rendimento">Rendimento FII</option>
-            <option value="Juros Selic">Juros Selic</option>
+      <form id="add-asset-form" class="add-form" autocomplete="off">
+        <div class="form-group">
+          <label for="asset-type">Tipo de ativo</label>
+          <select id="asset-type" class="input-field">
+            <option value="Ações">Ações</option>
+            <option value="FIIs">FIIs</option>
+            <option value="ETFs">ETFs</option>
+            <option value="Tesouro Direto">Tesouro Direto</option>
+            <option value="Stocks / Internacional">Stocks / Internacional</option>
+            <option value="Criptomoedas">Criptomoedas</option>
           </select>
         </div>
-        <div class="grid grid-cols-2 gap-2">
-          <input type="date" id="div-data" required class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold" />
-          <select id="div-status" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
-            <option value="PAGO">Pago</option>
-            <option value="PROVISIONADO">Provisionado</option>
-          </select>
+
+        <div class="form-group autocomplete-wrap">
+          <label for="asset-ticker">Ativo (Ticker)</label>
+          <input type="text" id="asset-ticker" class="input-field" placeholder="EX: TAEE11, PETR3, IVVB11, IPCA+2037" required />
+          <div id="ticker-suggestions" class="suggestions-dropdown hidden"></div>
         </div>
-        <input type="number" step="any" id="div-valor" required placeholder="Valor líquido (R$)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar Provento</button>
+
+        <div class="form-grid-2">
+          <div class="form-group min-w-0">
+            <label for="asset-date">Data de compra</label>
+            <input type="date" id="asset-date" class="input-field date-input-ios" required />
+          </div>
+          <div class="form-group min-w-0">
+            <label for="asset-qty">Quantidade</label>
+            <input type="number" id="asset-qty" class="input-field" step="any" min="0" placeholder="0" required />
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group min-w-0">
+            <div class="label-with-status">
+              <label for="asset-price">Preço em R$</label>
+              <span id="historical-price-badge" class="price-status-tag hidden">Fechamento</span>
+            </div>
+            <input type="number" id="asset-price" class="input-field" step="0.01" min="0" placeholder="0,00" required />
+          </div>
+          <div class="form-group min-w-0">
+            <div class="label-with-status">
+              <label for="asset-costs">Outros custos</label>
+              <span class="b3-fee-hint" title="Taxa padrão B3: 0,03% sobre o volume">B3 0,03%</span>
+            </div>
+            <input type="number" id="asset-costs" class="input-field" step="0.01" min="0" value="0.00" />
+          </div>
+        </div>
+
+        <div class="total-summary-box">
+          <span>Valor total:</span>
+          <strong id="modal-total-value">R$ 0,00</strong>
+        </div>
+
+        <button type="submit" class="btn-primary-full">+ Adicionar ativo</button>
       </form>
     </div>
   </div>
 
-
-  <!-- MODAL: EDITAR ORDEM -->
-  <div id="edit-order-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-900">Editar Movimentação</h3>
-        <button id="btn-close-edit-order" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
+    <!-- MODAL INSIGHTS (RELATÓRIO SEMANAL / FECHAMENTO DO PREGÃO) -->
+  <div id="insights-report-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <button id="btn-close-insights-modal" class="back-icon-btn" aria-label="Fechar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
         </button>
+        <h2 id="insights-modal-title">Relatório da Carteira</h2>
       </div>
-      <form id="form-edit-order" class="space-y-3">
-        <input type="hidden" id="edit-ord-id" />
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Operação</label>
-            <select id="edit-ord-tipo" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold">
-              <option value="COMPRA">COMPRA</option>
-              <option value="VENDA">VENDA</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Classe</label>
-            <select id="edit-ord-classe" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold"></select>
-          </div>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Ticker</label>
-            <input type="text" id="edit-ord-ticker" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold uppercase" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Data</label>
-            <input type="date" id="edit-ord-data" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-        </div>
-        <div class="grid grid-cols-3 gap-2">
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Qtd</label>
-            <input type="number" step="any" id="edit-ord-qtd" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Preço</label>
-            <input type="number" step="any" id="edit-ord-preco" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] font-semibold text-slate-500 mb-1">Custos</label>
-            <input type="number" step="any" id="edit-ord-custos" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar Alterações</button>
-      </form>
+      <div id="insights-modal-body" class="insights-modal-body"></div>
     </div>
   </div>
 
-  <!-- MODAL: EDITAR PROVENTO -->
-  <div id="edit-div-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-900">Editar Provento</h3>
-        <button id="btn-close-edit-div" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
+  <!-- MODAL RANKINGS -->
+  <div id="ranking-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <button id="btn-close-ranking-modal" class="back-icon-btn" aria-label="Fechar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
         </button>
+        <h2 id="ranking-modal-title">Ranking</h2>
       </div>
-      <form id="form-edit-dividend" class="space-y-3">
-        <input type="hidden" id="edit-div-id" />
-        <div class="grid grid-cols-2 gap-2">
-          <input type="text" id="edit-div-ticker" required placeholder="Ticker" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold uppercase" />
-          <select id="edit-div-tipo" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
-            <option value="Dividendo">Dividendo</option>
-            <option value="JCP">JCP</option>
-            <option value="Rendimento">Rendimento FII</option>
-            <option value="Juros Selic">Juros Selic</option>
-          </select>
-        </div>
-        <div class="grid grid-cols-2 gap-2">
-          <input type="date" id="edit-div-data" required class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold" />
-          <select id="edit-div-status" class="bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-semibold">
-            <option value="PAGO">Pago</option>
-            <option value="PROVISIONADO">Provisionado</option>
-          </select>
-        </div>
-        <input type="number" step="any" id="edit-div-valor" required placeholder="Valor líquido (R$)" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar Provento</button>
-      </form>
+      <div id="ranking-modal-list" class="positions-list"></div>
     </div>
   </div>
 
-  <!-- MODAL: ATUALIZAR COTAÇÃO / SALDO MANUAL (TESOURO DIRETO / RENDA FIXA / ATIVOS) -->
-  <div id="manual-quote-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="font-extrabold text-base text-slate-900">Atualizar Valor Atual</h3>
-          <p id="mq-subtitle" class="text-xs text-slate-500">Marcação a mercado / Saldo atualizado</p>
-        </div>
-        <button id="btn-close-mq-modal" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
+    <!-- MODAL BOTTOM-SHEET: EXPLICAÇÃO DE INDICADORES (!) -->
+  <div id="indicator-info-modal" class="modal-overlay hidden" role="dialog" aria-modal="true">
+    <div class="indicator-bottom-sheet">
+      <div class="indicator-sheet-handle"></div>
+      <div class="indicator-sheet-header">
+        <h3 id="indicator-sheet-title">Indicador</h3>
+        <button type="button" id="btn-close-indicator-modal" class="indicator-sheet-close" aria-label="Fechar">✕</button>
       </div>
-      <form id="form-manual-quote" class="space-y-3">
-        <input type="hidden" id="mq-ticker" />
-        <input type="hidden" id="mq-qtd" />
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Preço Unitário Atual (na moeda do ativo)</label>
-          <input type="number" step="any" id="mq-unit-price" required class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-500 mb-1">Ou informe o Valor Total Atual da posição</label>
-          <input type="number" step="any" id="mq-total-value" class="w-full bg-slate-50 border border-slate-200 rounded-xl px-3.5 py-2.5 text-sm font-bold" />
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Atualizar Cotação</button>
-      </form>
+      <p id="indicator-sheet-desc" class="indicator-sheet-desc"></p>
+      <div id="indicator-sheet-extra" class="indicator-sheet-extra hidden"></div>
     </div>
   </div>
 
-  <!-- MODAL: METAS DE ALOCAÇÃO POR CLASSE -->
-  <div id="targets-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[85vh] overflow-y-auto shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <div>
-          <h3 class="font-extrabold text-base text-slate-900">Metas de Alocação (%)</h3>
-          <p class="text-xs text-slate-500">Defina o percentual alvo para cada classe da carteira ativa</p>
-        </div>
-        <button id="btn-close-targets-modal" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <form id="form-targets" class="space-y-2.5">
-        <div id="targets-inputs-list" class="space-y-2"></div>
-        <div class="flex items-center justify-between pt-2 border-t border-slate-100 text-xs font-bold">
-          <span class="text-slate-600">Soma das metas:</span>
-          <span id="targets-sum-label" class="text-emerald-600">100%</span>
-        </div>
-        <button type="submit" class="w-full py-3 rounded-xl bg-inv-dark text-white text-xs font-bold">Salvar Metas</button>
-      </form>
-    </div>
-  </div>
-
-  <!-- MODAL: CALCULADORAS FINANCEIRAS -->
-  <div id="calculators-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[85vh] overflow-y-auto shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 class="font-extrabold text-base text-slate-900">Calculadoras Financeiras</h3>
-        <button id="btn-close-calculators" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-
-      <!-- Juros Compostos -->
-      <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-        <h4 class="font-extrabold text-xs uppercase tracking-wider text-slate-700">Juros Compostos</h4>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Aporte Inicial (R$)</label>
-            <input type="number" id="calc-jc-init" value="10000" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Aporte Mensal (R$)</label>
-            <input type="number" id="calc-jc-month" value="1000" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Taxa Anual (%)</label>
-            <input type="number" step="0.1" id="calc-jc-rate" value="11" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Prazo (Anos)</label>
-            <input type="number" id="calc-jc-years" value="10" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-        </div>
-        <button type="button" id="btn-calc-jc" class="w-full py-2.5 rounded-xl bg-inv-dark text-white text-xs font-bold">Calcular Projeção</button>
-        <div id="calc-jc-result" class="text-xs font-bold text-slate-800 bg-white border border-slate-200 rounded-xl p-3 hidden"></div>
-      </div>
-
-      <!-- Preço Teto (Método Bazin 6%) -->
-      <div class="bg-slate-50 border border-slate-200/80 rounded-2xl p-4 space-y-3">
-        <h4 class="font-extrabold text-xs uppercase tracking-wider text-slate-700">Preço Teto (Método Bazin)</h4>
-        <div class="grid grid-cols-2 gap-2">
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Provento Anual/Ação (R$)</label>
-            <input type="number" step="0.01" id="calc-bz-div" placeholder="Ex: 3.40" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-          <div>
-            <label class="block text-[11px] text-slate-500 mb-1">Yield Mínimo Desejado (%)</label>
-            <input type="number" step="0.1" id="calc-bz-yield" value="6" class="w-full bg-white border border-slate-200 rounded-xl px-3 py-2 text-xs font-bold" />
-          </div>
-        </div>
-        <button type="button" id="btn-calc-bz" class="w-full py-2.5 rounded-xl bg-inv-dark text-white text-xs font-bold">Calcular Preço Teto</button>
-        <div id="calc-bz-result" class="text-xs font-bold text-slate-800 bg-white border border-slate-200 rounded-xl p-3 hidden"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: INFORMATIVO (GUIA / SOBRE / SUPORTE) -->
-  <div id="info-modal" class="fixed inset-0 z-50 hidden items-center justify-center bg-black/50 backdrop-blur-xs p-4">
-    <div class="bg-white rounded-2xl w-full max-w-md p-5 max-h-[85vh] overflow-y-auto shadow-2xl space-y-4">
-      <div class="flex items-center justify-between">
-        <h3 id="info-modal-title" class="font-extrabold text-base text-slate-900">Informações</h3>
-        <button id="btn-close-info-modal" class="text-slate-400 hover:text-slate-800">
-          <i data-lucide="x" class="w-5 h-5"></i>
-        </button>
-      </div>
-      <div id="info-modal-body" class="text-xs text-slate-600 space-y-2.5 leading-relaxed"></div>
-    </div>
-  </div>
-
-  <script type="module" src="./firebase-config.js"></script>
-  <script type="module" src="./app.js"></script>
+  <div id="toast" class="toast hidden"></div>
+  <script>
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('./sw.js').catch(() => {});
+      });
+    }
+  </script>
+  <script type="module" src="app.js"></script>
 </body>
 </html>
