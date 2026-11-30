@@ -328,7 +328,8 @@
                     <strong id="kpi-patrimonio" class="dark-kpi-big sensitive-val">R$ 0,00</strong>
                     <span id="kpi-patrimonio-pill" class="dark-var-pill up">0,00% ▲</span>
                   </div>
-                  <span class="dark-kpi-lbl" style="margin-top: 8px;">Valor investido</span>
+                  <span id="kpi-patrimonio-since" class="dark-kpi-lbl" style="margin-top: 4px; font-size: 11px; color: #9ca3af;">Aguardando primeira compra</span>
+                  <span class="dark-kpi-lbl" style="margin-top: 6px;">Valor investido</span>
                   <strong id="kpi-aplicado" class="dark-kpi-sub sensitive-val">R$ 0,00</strong>
                 </div>
               </div>
@@ -345,7 +346,7 @@
                   </svg>
                 </div>
                 <div class="dark-kpi-content">
-                  <span class="dark-kpi-lbl">Lucro total</span>
+                  <span class="dark-kpi-lbl">Lucro total (Cotas + Proventos)</span>
                   <strong id="kpi-lucro" class="dark-kpi-big green sensitive-val">+ R$ 0,00</strong>
                   <div class="dark-kpi-two-cols">
                     <div>
@@ -353,14 +354,14 @@
                       <strong id="kpi-ganho-capital" class="dark-kpi-sub sensitive-val">+ R$ 0,00</strong>
                     </div>
                     <div>
-                      <span class="dark-kpi-lbl">Dividendos recebidos</span>
+                      <span class="dark-kpi-lbl">Proventos recebidos</span>
                       <strong id="kpi-dividendos-recebidos" class="dark-kpi-sub sensitive-val">R$ 0,00</strong>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- SLIDE 3: Proventos recebidos (12M) + Total acumulado -->
+              <!-- SLIDE 3: Proventos (12M a partir do mês de compra) + Recebidos -->
               <div class="dark-kpi-slide">
                 <div class="dark-kpi-icon-circle">
                   <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
@@ -373,19 +374,20 @@
                 <div class="dark-kpi-content">
                   <div class="dark-kpi-two-cols" style="margin-top: 0;">
                     <div>
-                      <span class="dark-kpi-lbl">Proventos recebidos (12M)</span>
+                      <span class="dark-kpi-lbl">Proventos (12M)</span>
                       <strong id="kpi-proventos-12m" class="dark-kpi-big green sensitive-val">R$ 0,00</strong>
                     </div>
                     <div>
-                      <span class="dark-kpi-lbl">Total</span>
+                      <span class="dark-kpi-lbl">Recebidos</span>
                       <strong id="kpi-proventos-total" class="dark-kpi-big sensitive-val">R$ 0,00</strong>
                     </div>
                   </div>
-                  <span class="dark-kpi-lbl" style="margin-top: 8px;">Média mensal estimada: <span id="kpi-proventos-media" class="sensitive-val" style="color:#fff;">R$ 0,00</span></span>
+                  <span id="kpi-proventos-window" class="dark-kpi-lbl" style="margin-top: 6px; font-size: 11px; color: #9ca3af;">Janela 12M desde a compra</span>
+                  <span class="dark-kpi-lbl" style="margin-top: 2px;">Média mensal: <span id="kpi-proventos-media" class="sensitive-val" style="color:#fff;">R$ 0,00</span></span>
                 </div>
               </div>
 
-              <!-- SLIDE 4: Variação + Rentabilidade -->
+              <!-- SLIDE 4: Variação + Rentabilidade (desde o dia da compra) -->
               <div class="dark-kpi-slide">
                 <div class="dark-kpi-icon-circle">
                   <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#c8a86b" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
@@ -406,6 +408,7 @@
                     <div>
                       <span class="dark-kpi-lbl">Rentabilidade</span>
                       <strong id="kpi-rentabilidade" class="dark-kpi-big green">0,00% ↗</strong>
+                      <span id="kpi-rentabilidade-since" class="dark-kpi-lbl" style="margin-top: 4px; font-size: 11px; color: #9ca3af;">Desde a compra</span>
                     </div>
                   </div>
                 </div>
