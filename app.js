@@ -48,6 +48,9 @@ const BRAPI_TOKEN = "wx8N6Uu54QMsQsMgzXd52S";
 const B3_TYPES = ["Ações", "FIIs", "ETFs", "BDRs"];
 // Tipos cotados em dólar (convertidos para R$ na consolidação)
 const USD_TYPES = ["Stocks / Internacional"];
+// Tipos que a brapi cota (B3 + ações americanas). O Yahoo (via proxy) fica só como reserva.
+const BRAPI_TYPES = [...B3_TYPES, ...USD_TYPES];
+const canUseBrapi = (type) => BRAPI_TYPES.includes(type);
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -110,18 +113,26 @@ let brapiNeedsToken = false;
 function brapiFetch(path, params = {}, timeoutMs = 8000) {
   const run = async () => {
     if (brapiNeedsToken && !BRAPI_TOKEN) return null;
-    try {
-      const res = await fetchWithTimeout(brapiUrl(path, params), {}, timeoutMs);
-      if (res.status === 401 && !BRAPI_TOKEN) {
-        brapiNeedsToken = true;
-        console.info("brapi: crie um token grátis em https://brapi.dev/dashboard e coloque em BRAPI_TOKEN (app.js).");
+    // 429 = "requisições simultâneas" (ex.: app aberto em duas abas): espera um pouco e tenta de novo
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try {
+        const res = await fetchWithTimeout(brapiUrl(path, params), {}, timeoutMs);
+        if (res.status === 429) {
+          await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+          continue;
+        }
+        if (res.status === 401 && !BRAPI_TOKEN) {
+          brapiNeedsToken = true;
+          console.info("brapi: crie um token grátis em https://brapi.dev/dashboard e coloque em BRAPI_TOKEN (app.js).");
+          return null;
+        }
+        if (!res.ok) return null;
+        return await res.json();
+      } catch (e) {
         return null;
       }
-      if (!res.ok) return null;
-      return await res.json();
-    } catch (e) {
-      return null;
     }
+    return null;
   };
   const p = brapiQueue.then(run, run);
   brapiQueue = p.catch(() => null);
@@ -785,7 +796,7 @@ async function fetchHistoricalClosePrice(tickerRaw, dateStr, typeHint = null) {
   };
 
   const assetType = typeHint || getAssetInfo(ticker).type;
-  const isB3 =B3_TYPES.includes(assetType) && !isUsdType(assetType);
+  const isB3 = canUseBrapi(assetType); // B3 e ações americanas pela brapi
 
   if (isB3) {
     try {
@@ -798,7 +809,7 @@ async function fetchHistoricalClosePrice(tickerRaw, dateStr, typeHint = null) {
             .map((item) => ({ ts: item.date, close: item.close }))
             .sort((a, b) => a.ts - b.ts);
           const chosen = pickCloseOnOrBefore(bars);
-          if (chosen) return { price: Number(chosen.close.toFixed(2)), source: "Fechamento B3" };
+          if (chosen) return { price: Number(chosen.close.toFixed(2)), source: isUsdType(assetType) ? "Fechamento (EUA)" : "Fechamento B3" };
         }
       }
     } catch (e) {
@@ -1349,11 +1360,36 @@ async function fetchCryptoQuotes(tickers) {
 }
 
 async function fetchQuoteForPosition(pos) {
-  const isB3 = B3_TYPES.includes(pos.type);
-  let quote = isB3 ? await fetchBrapiQuote(pos.ticker) : null;
+  let quote = canUseBrapi(pos.type) ? await fetchBrapiQuote(pos.ticker) : null;
   if (!quote) quote = await fetchYahooQuote(pos.ticker, pos.type);
   if (quote) state.liveQuotes[pos.ticker] = quote;
 }
+
+// Até 10 ativos por chamada (antes: uma chamada por ativo, e só da carteira).
+// Devolve os tickers que vieram com preço.
+async function fetchBrapiQuotesBatch(tickers) {
+  const found = new Set();
+  const list = [...new Set(tickers.map((t) => String(t).toUpperCase()))].filter((t) => /^[A-Z0-9.^]{1,12}$/.test(t));
+  for (let i = 0; i < list.length; i += 10) {
+    const batch = list.slice(i, i + 10);
+    const data = await brapiFetch(`/quote/${batch.map(encodeURIComponent).join(",")}`, {}, 10000);
+    if (!data) break; // sem token / sem rede: o resto cai no Yahoo / catálogo
+    for (const r of data.results || []) {
+      const sym = String(r.symbol || "").toUpperCase().replace(/\.SA$/, "");
+      if (batch.includes(sym) && typeof r.regularMarketPrice === "number" && r.regularMarketPrice > 0) {
+        state.liveQuotes[sym] = {
+          price: r.regularMarketPrice,
+          changePct: typeof r.regularMarketChangePercent === "number" ? r.regularMarketChangePercent : 0
+        };
+        found.add(sym);
+      }
+    }
+  }
+  return found;
+}
+
+// Ativos mostrados com preço fora da carteira: favoritos e a lista de preço-alvo dos Insights
+const TARGET_BASE_TICKERS = ["ITSA4", "BMGB4", "UGPA3", "WEGE3", "PETR3", "BBAS3", "ITUB4", "VALE3", "TAEE11", "CXSE3", "ISAE4", "KNCR11", "MXRF11", "IVVB11", "AAPL", "NVDA"];
 
 let quotesRefreshPromise = null;
 let quotesRefreshPending = false;
@@ -1384,16 +1420,29 @@ async function runLiveQuotesRefresh(showFeedback = false) {
 
   try {
     const positions = getConsolidatedPositions().filter((p) => yahooSymbolFor(p.ticker, p.type) !== null);
-    const cryptoTickers = positions.filter((p) => p.type === "Criptomoedas").map((p) => p.ticker);
-    const otherPositions = positions.filter((p) => p.type !== "Criptomoedas");
+    // Além da carteira, cota favoritos e a lista de preço-alvo (antes apareciam com preço fixo do catálogo)
+    const typeOf = {};
+    positions.forEach((p) => (typeOf[p.ticker] = p.type));
+    [...(state.favorites || []), ...TARGET_BASE_TICKERS].forEach((t) => {
+      const tk = String(t).toUpperCase();
+      if (!typeOf[tk]) typeOf[tk] = getAssetInfo(tk).type;
+    });
+    const allTickers = Object.keys(typeOf).filter((t) => yahooSymbolFor(t, typeOf[t]) !== null);
+    const cryptoTickers = allTickers.filter((t) => typeOf[t] === "Criptomoedas");
+    const brapiTickers = allTickers.filter((t) => canUseBrapi(typeOf[t]));
 
-    // Fontes diferentes em paralelo (antes era tudo sequencial); a brapi tem fila própria
+    // Fontes diferentes em paralelo; a brapi tem fila própria
     await Promise.allSettled([
       fetchMacroRates(),
       fetchDollarRate(),
       fetchMarketIndicesData(),
       fetchCryptoQuotes(cryptoTickers),
-      ...otherPositions.map((pos) => fetchQuoteForPosition(pos))
+      (async () => {
+        const found = await fetchBrapiQuotesBatch(brapiTickers);
+        // Reserva: posições da carteira que a brapi não trouxe tentam o Yahoo
+        const missing = positions.filter((p) => p.type !== "Criptomoedas" && !found.has(p.ticker));
+        await Promise.allSettled(missing.map((pos) => fetchQuoteForPosition(pos)));
+      })()
     ]);
 
     renderAll();
@@ -1629,6 +1678,7 @@ function subscribePortfolioTransactions() {
       state.transactions = [...cloudTx, ...localOnly];
       safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
       scheduleRenderAll();
+      if (localOnly.length && !snap.metadata.fromCache) syncLocalOnlyTransactions(uid, pid, localOnly);
     },
     (err) => {
       console.error("Erro ao sincronizar lançamentos:", err);
@@ -1650,6 +1700,37 @@ async function loadPortfolioTransactions() {
 
   if (firebaseReady && db) {
     subscribePortfolioTransactions();
+  }
+}
+
+// Envia para a nuvem os lançamentos que ficaram "só neste aparelho" quando o Firebase falhou.
+// Antes eles nunca subiam: sumiam ao trocar de celular ou limpar o navegador.
+const localOnlySyncInFlight = new Set();
+let localOnlySyncBlocked = false;
+
+function syncLocalOnlyTransactions(uid, pid, localOnly) {
+  if (localOnlySyncBlocked || !firebaseReady || !db) return;
+  const colRef = collection(db, "users", uid, "portfolios", pid, "transactions");
+  for (const tx of localOnly) {
+    if (localOnlySyncInFlight.has(tx.id)) continue;
+    localOnlySyncInFlight.add(tx.id);
+    const { id, localOnly: _flag, ...data } = tx;
+    // Sai da lista local antes de enviar (o Firestore já mostra a cópia da nuvem na hora; evita aparecer em dobro)
+    const key = getStorageKey(`tx_${pid}`);
+    safeLocalSet(key, JSON.stringify(readLocalJSON(key, []).filter((t) => t.id !== id)));
+    if (pid === state.activePortfolioId) state.transactions = state.transactions.filter((t) => t.id !== id);
+    addDoc(colRef, { ...data, createdAt: serverTimestamp() })
+      .catch((e) => {
+        console.warn("Lançamento local ainda não enviado para a nuvem:", e);
+        localOnlySyncBlocked = true; // ex.: regras do Firestore bloqueando; tenta de novo na próxima abertura
+        // Devolve para a lista local para não perder o lançamento
+        safeLocalSet(key, JSON.stringify([...readLocalJSON(key, []), tx]));
+        if (pid === state.activePortfolioId && !state.transactions.some((t) => t.id === id)) state.transactions.push(tx);
+      })
+      .finally(() => {
+        localOnlySyncInFlight.delete(tx.id);
+        scheduleRenderAll();
+      });
   }
 }
 
@@ -1775,6 +1856,10 @@ function switchActiveView(viewId) {
 
   if (viewId === "insights") {
     renderInsightsHub();
+  }
+  // Pela barra de navegação a tela de rankings abria vazia (os cards só eram montados vindo do Menu/Home)
+  if (viewId === "rankings") {
+    renderRankingsHubView();
   }
   resizeVisibleCharts();
 }
@@ -2354,9 +2439,24 @@ function openAssetDetailView(ticker, returnTo = "carteira") {
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
+// Cotação ao vivo do ativo aberto quando ele não está na carteira/favoritos (antes mostrava o preço do catálogo)
+const detailQuoteRequested = {};
+
 function renderAssetDetailView() {
   const ticker = state.selectedTickerDetail;
   if (!ticker) return;
+  const typeForQuote = getAssetInfo(ticker).type;
+  const canQuote = canUseBrapi(typeForQuote) || typeForQuote === "Criptomoedas";
+  if (!state.liveQuotes[ticker] && canQuote && Date.now() - (detailQuoteRequested[ticker] || 0) > 5 * 60 * 1000) {
+    detailQuoteRequested[ticker] = Date.now();
+    const request =
+      typeForQuote === "Criptomoedas"
+        ? fetchCryptoQuotes([ticker]).then(() => new Set(state.liveQuotes[ticker] ? [ticker] : []))
+        : fetchBrapiQuotesBatch([ticker]);
+    request.then((found) => {
+      if (found.has(ticker) && state.selectedTickerDetail === ticker) renderAssetDetailView();
+    });
+  }
 
   const enriched = getEnrichedPositions().find((p) => p.ticker === ticker);
   const info = enriched?.info || getAssetInfo(ticker);
@@ -2395,10 +2495,26 @@ function renderAssetDetailView() {
   var12mEl.textContent = typeof var12m === "number" ? `${fmtPlainPct(var12m)} ${var12m >= 0 ? "▲" : "▼"}` : fmtRet(var12m);
   var12mEl.className = `var-pill-badge ${typeof var12m === "number" ? (var12m >= 0 ? "up" : "down") : ""}`;
 
-  document.getElementById("det-pl").textContent = fmtNum2(info.pl);
-  document.getElementById("det-dy").textContent = `${fmtNum2(info.dy || 0)}%`;
-  document.getElementById("det-pvp").textContent = fmtNum2(info.pvp);
-  document.getElementById("det-roe").textContent = info.roe != null ? `${fmtNum2(info.roe)}%` : "—";
+  // Fundamentos: reais (brapi) quando disponíveis; DY pelos proventos pagos nos últimos 12 meses
+  const fund = getRealFundamentals(ticker, assetType);
+  const fd = fund.status === "ok" ? fund.data : null;
+  const fundLoading = fund.status === "loading";
+  const pick = (realVal, catalogVal) => (fd ? realVal : fundLoading ? undefined : catalogVal);
+  const showNum = (v, suffix = "") => (v === undefined ? "…" : v === null || v === undefined || !Number.isFinite(Number(v)) ? "—" : `${fmtNum2(v)}${suffix}`);
+  const divEvents = realDividends.byTicker[ticker];
+  let dyShown;
+  if (divEvents) {
+    const yearAgo = localISODate(new Date(Date.now() - 365 * 86400000));
+    const today = localISODate();
+    const paid = divEvents.filter((e) => e.dataCom > yearAgo && e.dataCom <= today).reduce((a, e) => a + e.amount, 0);
+    dyShown = live.price > 0 ? (paid / live.price) * 100 : null;
+  } else {
+    dyShown = pick(fd?.dy ?? null, info.dy ?? null);
+  }
+  document.getElementById("det-pl").textContent = showNum(pick(fd?.pl ?? null, info.pl ?? null));
+  document.getElementById("det-dy").textContent = showNum(dyShown, "%");
+  document.getElementById("det-pvp").textContent = showNum(pick(fd?.pvp ?? null, info.pvp ?? null));
+  document.getElementById("det-roe").textContent = showNum(pick(fd?.roe ?? null, info.roe ?? null), "%");
 
   const ipcaAnnual = state.macro.ipca || 4.63;
   const periodYears = { "1M": 1 / 12, "3M": 0.25, "1A": 1, "2A": 2, "5A": 5, "10A": 10 };
@@ -2598,7 +2714,7 @@ async function loadRealReturns(ticker, type) {
   let daily = [];
   let monthly = [];
 
-  if (B3_TYPES.includes(type)) {
+  if (canUseBrapi(type)) {
     const toBars = (data) =>
       (data?.results?.[0]?.historicalDataPrice || []).map((h) => ({ ts: h.date, close: h.close, adj: h.adjustedClose }));
     daily = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "1y", interval: "1d" }));
@@ -2656,6 +2772,55 @@ function getRealReturns(ticker, type) {
   return realReturnsCache[ticker];
 }
 
+/* FUNDAMENTOS REAIS (P/L, P/VP, ROE, DY) pela brapi — antes vinham fixos do catálogo */
+const REAL_FUND_CACHE_KEY = "investe_fundamentals_cache_v1";
+const REAL_FUND_TTL_MS = 24 * 60 * 60 * 1000;
+const realFundamentalsCache = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REAL_FUND_CACHE_KEY) || "{}");
+    const fresh = {};
+    Object.entries(saved).forEach(([t, v]) => {
+      if (v && v.data && Date.now() - v.at < REAL_FUND_TTL_MS) fresh[t] = { status: "ok", at: v.at, data: v.data };
+    });
+    return fresh;
+  } catch (e) {
+    return {};
+  }
+})();
+
+function getRealFundamentals(ticker, type) {
+  if (!canUseBrapi(type)) return { status: "failed" };
+  const entry = realFundamentalsCache[ticker];
+  if (entry && (entry.status !== "failed" || Date.now() - entry.at < 30 * 60 * 1000)) return entry;
+  realFundamentalsCache[ticker] = { status: "loading", at: Date.now(), data: null };
+  brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { modules: "defaultKeyStatistics,financialData", fundamental: "true" }, 12000)
+    .catch(() => null)
+    .then((json) => {
+      const r = json?.results?.[0];
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      const data = r
+        ? {
+            pl: num(r.priceEarnings),
+            pvp: num(r.defaultKeyStatistics?.priceToBook),
+            roe: num(r.financialData?.returnOnEquity) !== null ? r.financialData.returnOnEquity * 100 : null,
+            dy: num(r.defaultKeyStatistics?.dividendYield) !== null ? r.defaultKeyStatistics.dividendYield * 100 : null
+          }
+        : null;
+      realFundamentalsCache[ticker] = data ? { status: "ok", at: Date.now(), data } : { status: "failed", at: Date.now(), data: null };
+      if (data) {
+        const toSave = {};
+        Object.entries(realFundamentalsCache).forEach(([t, v]) => {
+          if (v.status === "ok") toSave[t] = { at: v.at, data: v.data };
+        });
+        safeLocalSet(REAL_FUND_CACHE_KEY, JSON.stringify(toSave));
+      }
+      if (state.selectedTickerDetail === ticker && document.getElementById("view-asset-detail")?.classList.contains("active")) {
+        renderAssetDetailView();
+      }
+    });
+  return realFundamentalsCache[ticker];
+}
+
 const assetHistoryCache = {};
 
 const ASSET_HISTORY_RANGES = {
@@ -2682,7 +2847,7 @@ const fmtHistoryLabel = (tsSeconds) =>
 async function fetchRealAssetHistory(ticker, assetType, period, mode) {
   // Ativos da B3: brapi primeiro (funciona direto do navegador quando há token)
   const bcfg = BRAPI_HISTORY_RANGES[period];
-  if (B3_TYPES.includes(assetType) && bcfg) {
+  if (canUseBrapi(assetType) && bcfg) {
     const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: bcfg.range, interval: bcfg.interval });
     const hist = data?.results?.[0]?.historicalDataPrice;
     if (Array.isArray(hist)) {
@@ -3103,7 +3268,7 @@ async function loadMonthEndCloses(ticker, type, fromISO) {
   }
 
   const interval = ageDays > 720 ? "1wk" : "1d";
-  if (B3_TYPES.includes(type)) {
+  if (canUseBrapi(type)) {
     const range = ageDays <= 85 ? "3mo" : ageDays <= 175 ? "6mo" : ageDays <= 360 ? "1y" : ageDays <= 720 ? "2y" : ageDays <= 1800 ? "5y" : "max";
     const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range, interval });
     const hist = data?.results?.[0]?.historicalDataPrice;
@@ -3617,15 +3782,19 @@ const NEWS_SOURCES_CONFIG = [
     key: "INFOMONEY",
     label: "InfoMoney",
     badgeClass: "badge-src-infomoney",
-    rssUrl: "https://www.infomoney.com.br/mercados/feed/",
-    portalUrl: "https://www.infomoney.com.br/mercados/"
+    // O feed de /mercados/ passou a vir vazio; o geral funciona e é filtrado pelas seções de investimento
+    rssUrl: "https://www.infomoney.com.br/feed/",
+    portalUrl: "https://www.infomoney.com.br/mercados/",
+    linkFilter: /infomoney\.com\.br\/(mercados|onde-investir|economia|negocios|business|minhas-financas|guias)\//
   },
   {
     key: "CNN",
     label: "CNN Brasil",
     badgeClass: "badge-src-cnn",
-    rssUrl: "https://www.cnnbrasil.com.br/tudo-sobre/economia/feed/",
-    portalUrl: "https://www.cnnbrasil.com.br/economia/"
+    // O feed de economia da CNN deixou de existir (erro 422); usa o geral filtrado pela seção Money
+    rssUrl: "https://www.cnnbrasil.com.br/feed/",
+    portalUrl: "https://www.cnnbrasil.com.br/economia/",
+    linkFilter: /cnnbrasil\.com\.br\/economia\/(money|macroeconomia|mercado|negocios)\//
   }
 ];
 
@@ -3672,10 +3841,19 @@ const FALLBACK_CURATED_NEWS = [
   }
 ];
 
+// A rss2json entrega "AAAA-MM-DD HH:MM:SS" em UTC. Antes era lido como horário local: as notícias
+// ficavam 3h "no futuro" (apareciam como "há 1 min") e a ordenação misturava as fontes.
+function parseRssDate(dateStr) {
+  if (!dateStr) return null;
+  const s = String(dateStr).trim();
+  const d = /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(s) ? new Date(`${s.replace(" ", "T")}Z`) : new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 function formatNewsTimeAgo(dateStr) {
   if (!dateStr) return "Hoje";
-  const parsed = new Date(dateStr.replace(" ", "T"));
-  if (Number.isNaN(parsed.getTime())) return "Hoje";
+  const parsed = parseRssDate(dateStr);
+  if (!parsed) return "Hoje";
   const diffMin = Math.max(1, Math.floor((Date.now() - parsed.getTime()) / 60000));
   if (diffMin < 60) return `há ${diffMin} min`;
   const diffHrs = Math.floor(diffMin / 60);
@@ -3764,7 +3942,9 @@ async function fetchSingleSourceRss(srcCfg) {
     const data = await res.json();
     if (!Array.isArray(data?.items)) return [];
 
-    return data.items.slice(0, 6).map((item) => {
+    // Feeds gerais (CNN, InfoMoney) trazem esporte/loteria: fica só o que for de economia/investimentos
+    const items = srcCfg.linkFilter ? data.items.filter((item) => srcCfg.linkFilter.test(item.link || "")) : data.items;
+    return items.slice(0, 6).map((item) => {
       const cleanTitle = stripHtmlTags(item.title);
       const cleanDesc = stripHtmlTags(item.description || item.content || "").slice(0, 145);
       const validLink = item.link && item.link.startsWith("http") ? item.link : srcCfg.portalUrl;
@@ -3775,7 +3955,7 @@ async function fetchSingleSourceRss(srcCfg) {
         title: cleanTitle,
         summary: cleanDesc ? `${cleanDesc}...` : "",
         pubDate: item.pubDate || "",
-        timestamp: item.pubDate ? new Date(item.pubDate.replace(" ", "T")).getTime() || 0 : 0,
+        timestamp: parseRssDate(item.pubDate)?.getTime() || 0,
         timeAgo: formatNewsTimeAgo(item.pubDate),
         link: validLink
       };
@@ -5643,8 +5823,79 @@ function buildSparklineSvg(values, isPositive, height = 42, showDashedRef = fals
   </svg>`;
 }
 
+// Símbolos dos índices na brapi (o Yahoo via proxy, usado antes, está fora do ar e os índices ficavam com números fixos)
+const INDEX_BRAPI_SYMBOLS = {
+  IBOV: "^BVSP",
+  IFIX: "IFIX",
+  IDIV: "IDIV",
+  SMLL: "SMLL",
+  IBRX100: "IBXX",
+  SP500: "^GSPC",
+  NDX: "^NDX",
+  DJI: "^DJI",
+  RUT: "^RUT"
+};
+
+async function fetchIndicesFromBrapi(keys) {
+  const done = new Set();
+  const symToKey = {};
+  keys.forEach((k) => {
+    const s = INDEX_BRAPI_SYMBOLS[k];
+    if (s) symToKey[s.toUpperCase()] = k;
+  });
+  const symbols = Object.keys(symToKey);
+  if (!symbols.length) return done;
+  const keyOf = (sym) => symToKey[String(sym || "").toUpperCase()] || symToKey[String(sym || "").toUpperCase().replace(/\.SA$/, "")];
+  const joined = symbols.map(encodeURIComponent).join(",");
+
+  const daily = await brapiFetch(`/quote/${joined}`, { range: "1y", interval: "1d" }, 15000);
+  for (const r of daily?.results || []) {
+    const k = keyOf(r.symbol);
+    const item = MARKET_INDICES_CATALOG[k];
+    if (!item || !(r.regularMarketPrice > 0)) continue;
+    const prev = r.regularMarketPreviousClose > 0 ? r.regularMarketPreviousClose : item.prevClose;
+    item.points = r.regularMarketPrice;
+    item.prevClose = prev;
+    item.changePct = Number(
+      (typeof r.regularMarketChangePercent === "number" ? r.regularMarketChangePercent : ((r.regularMarketPrice - prev) / prev) * 100).toFixed(2)
+    );
+    item.open = r.regularMarketOpen > 0 ? r.regularMarketOpen : item.open;
+    item.high = r.regularMarketDayHigh > 0 ? r.regularMarketDayHigh : r.regularMarketPrice;
+    item.low = r.regularMarketDayLow > 0 ? r.regularMarketDayLow : r.regularMarketPrice;
+    item.isLive = true;
+    const closes = (r.historicalDataPrice || [])
+      .filter((h) => h.close > 0)
+      .sort((a, b) => a.date - b.date)
+      .map((h) => h.close);
+    if (closes.length >= 5) {
+      item.series["7D"] = closes.slice(-7);
+      item.series["1M"] = closes.slice(-22);
+      const monthly = closes.filter((_, i) => i % 21 === 0);
+      if (monthly[monthly.length - 1] !== closes[closes.length - 1]) monthly.push(closes[closes.length - 1]);
+      item.series["12M"] = monthly;
+    }
+    done.add(k);
+  }
+
+  if (done.size) {
+    const intraday = await brapiFetch(`/quote/${joined}`, { range: "1d", interval: "15m" }, 15000);
+    for (const r of intraday?.results || []) {
+      const item = MARKET_INDICES_CATALOG[keyOf(r.symbol)];
+      if (!item) continue;
+      const bars = (r.historicalDataPrice || []).filter((h) => h.close > 0).sort((a, b) => a.date - b.date);
+      if (bars.length >= 2) {
+        item.series["1D"] = bars.map((h) => h.close);
+        if (!(item.open > 0) && bars[0].open > 0) item.open = bars[0].open;
+      }
+    }
+  }
+  return done;
+}
+
 async function fetchMarketIndicesData() {
-  const keys = Object.keys(MARKET_INDICES_CATALOG);
+  const allKeys = Object.keys(MARKET_INDICES_CATALOG);
+  const fromBrapi = await fetchIndicesFromBrapi(allKeys).catch(() => new Set());
+  const keys = allKeys.filter((k) => !fromBrapi.has(k));
   const cleanSeries = (result) =>
     (result?.indicators?.quote?.[0]?.close || []).filter((n) => typeof n === "number" && n > 0);
 
@@ -5698,24 +5949,7 @@ function getTargetRowsData() {
   const positions = getConsolidatedPositions();
   const portfolioTickers = new Set(positions.map((p) => p.ticker));
 
-  const baseTickers = [
-    "ITSA4",
-    "BMGB4",
-    "UGPA3",
-    "WEGE3",
-    "PETR3",
-    "BBAS3",
-    "ITUB4",
-    "VALE3",
-    "TAEE11",
-    "CXSE3",
-    "ISAE4",
-    "KNCR11",
-    "MXRF11",
-    "IVVB11",
-    "AAPL",
-    "NVDA"
-  ];
+  const baseTickers = TARGET_BASE_TICKERS;
 
   const allTickers = Array.from(new Set([...baseTickers, ...Array.from(portfolioTickers)]));
 
@@ -5724,17 +5958,18 @@ function getTargetRowsData() {
       const cat = ASSET_CATALOG.find((a) => a.ticker === ticker);
       if (!cat) return null;
       const currentPrice = getCurrentQuote(ticker).price || cat.price;
+      // Só existe sinal quando VOCÊ define o preço-alvo. Os alvos fixos antigos (DEFAULT_TARGET_PRICES)
+      // estavam desatualizados e, com a cotação real, geravam "Comprar/Vender" sem fundamento.
       const customTarget = state.customTargetPrices[ticker];
-      const defaultTarget = DEFAULT_TARGET_PRICES[ticker] || Number((currentPrice * 1.12).toFixed(2));
-      const targetPrice = typeof customTarget === "number" && customTarget > 0 ? customTarget : defaultTarget;
+      const targetPrice = typeof customTarget === "number" && customTarget > 0 ? customTarget : null;
 
-      const upsidePct = currentPrice > 0 ? ((targetPrice - currentPrice) / currentPrice) * 100 : 0;
-      let signal = "Manter";
+      const upsidePct = targetPrice && currentPrice > 0 ? ((targetPrice - currentPrice) / currentPrice) * 100 : 0;
+      let signal = targetPrice ? "Manter" : "Definir alvo";
       let signalClass = "hold";
-      if (upsidePct >= 8) {
+      if (targetPrice && upsidePct >= 8) {
         signal = "Comprar";
         signalClass = "buy";
-      } else if (upsidePct <= -4) {
+      } else if (targetPrice && upsidePct <= -4) {
         signal = "Vender";
         signalClass = "sell";
       }
@@ -5753,7 +5988,9 @@ function getTargetRowsData() {
         inPortfolio: portfolioTickers.has(ticker)
       };
     })
-    .filter(Boolean);
+    .filter(Boolean)
+    // Primeiro os que você definiu alvo, depois os da sua carteira
+    .sort((a, b) => (b.targetPrice ? 1 : 0) - (a.targetPrice ? 1 : 0) || (b.inPortfolio ? 1 : 0) - (a.inPortfolio ? 1 : 0));
 }
 
 function renderInsightsHub() {
@@ -5802,7 +6039,7 @@ function renderTargetRowHTML(row) {
         <span class="ins-target-logo" style="background:${row.color}">${row.badge}</span>
         <div>
           <div class="ins-target-ticker">${row.ticker}</div>
-          <div class="ins-target-price-sub">Alvo ${fmtAssetPrice(row.targetPrice, row.type)} · Atual ${fmtAssetPrice(row.currentPrice, row.type)}</div>
+          <div class="ins-target-price-sub">Alvo ${row.targetPrice ? fmtAssetPrice(row.targetPrice, row.type) : "não definido"} · Atual ${fmtAssetPrice(row.currentPrice, row.type)}</div>
         </div>
       </div>
       <div class="ins-target-actions">
@@ -5828,7 +6065,7 @@ function bindTargetRowEvents(container) {
       const ticker = btn.getAttribute("data-edit-target");
       const tickerType = getAssetInfo(ticker).type;
       const currencyLabel = isUsdType(tickerType) ? "US$" : "R$";
-      const currentTarget = state.customTargetPrices[ticker] || DEFAULT_TARGET_PRICES[ticker] || 0;
+      const currentTarget = state.customTargetPrices[ticker] || 0;
       const input = window.prompt(
         `Definir novo preço alvo (${currencyLabel}) para ${ticker}:`,
         currentTarget ? currentTarget.toFixed(2).replace(".", ",") : ""
