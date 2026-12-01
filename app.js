@@ -42,7 +42,7 @@ const B3_STANDARD_FEE_RATE = 0.0003;
 
 // Token opcional da brapi.dev (https://brapi.dev/dashboard). Sem token a brapi limita
 // as consultas; nesse caso o app cai automaticamente no Yahoo Finance.
-const BRAPI_TOKEN = "";
+const BRAPI_TOKEN = "wx8N6Uu54QMsQsMgzXd52S";
 
 // Tipos de ativo negociados na B3 (taxa B3 e sufixo .SA no Yahoo)
 const B3_TYPES = ["Ações", "FIIs", "ETFs", "BDRs"];
@@ -633,6 +633,14 @@ const fmtCurrency = (val, curr = "BRL") => {
   return fmtBRL(val);
 };
 
+// Valor de provento por cota: até 4 casas quando pequeno (ex.: JCP de R$ 0,0242 não vira "R$ 0,02")
+const fmtPerShare = (val, curr = "BRL") => {
+  const num = Number(val || 0);
+  const digits = Math.abs(num) < 1 ? 4 : 2;
+  const txt = num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: digits });
+  return `${curr === "USD" ? "US$" : "R$"} ${txt}`;
+};
+
 const fmtCompactBRL = (val) => {
   const num = Number(val || 0);
   if (Math.abs(num) >= 1000) {
@@ -1015,6 +1023,119 @@ function getCurrentQuote(ticker, fallbackPrice = 0) {
 }
 
 // Proventos já pagos (data de pagamento até hoje) considerando a quantidade que você tinha na Data Com
+/* PROVENTOS REAIS (brapi) — a agenda embutida tinha datas/valores errados e eventos inexistentes.
+   Agora os ativos da B3 usam os proventos oficiais da brapi; a lista embutida fica só como reserva
+   (sem internet / sem token) e para Stocks, REITs e ETFs internacionais. */
+const REAL_DIVIDENDS_CACHE_KEY = "investe_dividends_cache_v1";
+const REAL_DIVIDENDS_TTL_MS = 12 * 60 * 60 * 1000;
+const realDividends = { byTicker: {}, failedAt: {}, version: 0, loading: false };
+let dividendEventsMemo = { version: -1, list: [] };
+
+(function hydrateRealDividendsCache() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REAL_DIVIDENDS_CACHE_KEY) || "null");
+    if (saved && saved.byTicker && Date.now() - saved.at < REAL_DIVIDENDS_TTL_MS) {
+      realDividends.byTicker = saved.byTicker;
+      realDividends.version++;
+    }
+  } catch (e) {
+    // cache corrompido: ignora
+  }
+})();
+
+const DIVIDEND_KIND_LABELS = { RENDIMENTO: "Rendimentos", DIVIDENDO: "Dividendos", JCP: "JSCP", "JRS CAP PROPRIO": "JSCP", AMORTIZACAO: "Amortização", "AMORTIZAÇÃO": "Amortização" };
+
+function normalizeBrapiDividends(ticker, cashDividends) {
+  const type = getAssetInfo(ticker).type;
+  const category = type === "BDRs" ? "BDRs" : type === "FIIs" ? "FIIs" : "Ações";
+  const minDate = localISODate(new Date(Date.now() - 6 * 365 * 86400000));
+  const rows = (cashDividends || [])
+    .map((d) => ({
+      dataCom: String(d.lastDatePrior || "").slice(0, 10),
+      dataPgto: String(d.paymentDate || "").slice(0, 10),
+      amount: Number(d.rate) || 0,
+      label: String(d.label || "").toUpperCase(),
+      verified: d.verified !== false
+    }))
+    .filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d.dataCom) && /^\d{4}-\d{2}-\d{2}$/.test(d.dataPgto) && d.amount > 0 && d.dataCom >= minDate);
+  const seen = new Set();
+  const out = [];
+  for (const d of rows) {
+    // Lançamento "não verificado" duplicando um oficial (mesmas datas) é descartado
+    if (!d.verified && rows.some((o) => o.verified && o.dataCom === d.dataCom && o.dataPgto === d.dataPgto)) continue;
+    const key = `${d.dataCom}|${d.dataPgto}|${d.amount}|${d.label}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const kind = DIVIDEND_KIND_LABELS[d.label] || (d.label ? d.label.charAt(0) + d.label.slice(1).toLowerCase() : "Provento");
+    out.push({ category, ticker, dataCom: d.dataCom, dataPgto: d.dataPgto, kind, amount: Number(d.amount.toFixed(8)), currency: "BRL", source: "brapi" });
+  }
+  return out.sort((a, b) => a.dataCom.localeCompare(b.dataCom));
+}
+
+function getDividendTickersToLoad() {
+  const set = new Set();
+  // Prioridade: ativos da carteira e favoritos; depois o resto da agenda e do catálogo da B3
+  state.transactions.forEach((tx) => tx.ticker && set.add(String(tx.ticker).toUpperCase()));
+  (state.favorites || []).forEach((t) => set.add(String(t).toUpperCase()));
+  DIVIDEND_AGENDA_EVENTS.forEach((ev) => set.add(ev.ticker));
+  ASSET_CATALOG.forEach((a) => set.add(a.ticker));
+  return [...set].filter((t) => {
+    const type = state.transactions.find((tx) => String(tx.ticker).toUpperCase() === t)?.type || getAssetInfo(t).type;
+    return B3_TYPES.includes(type) && /^[A-Z0-9]{4,7}$/.test(t);
+  });
+}
+
+async function ensureRealDividends() {
+  if (realDividends.loading) return;
+  const now = Date.now();
+  const missing = getDividendTickersToLoad().filter(
+    (t) => !realDividends.byTicker[t] && !(realDividends.failedAt[t] && now - realDividends.failedAt[t] < 30 * 60 * 1000)
+  );
+  if (!missing.length) return;
+  realDividends.loading = true;
+  try {
+    let changed = false;
+    for (let i = 0; i < missing.length; i += 10) {
+      const batch = missing.slice(i, i + 10);
+      const data = await brapiFetch(`/quote/${batch.join(",")}`, { dividends: "true" }, 15000);
+      const results = Array.isArray(data?.results) ? data.results : [];
+      for (const t of batch) {
+        const row = results.find((r) => String(r.symbol || "").toUpperCase() === t);
+        if (row && row.dividendsData) {
+          realDividends.byTicker[t] = normalizeBrapiDividends(t, row.dividendsData.cashDividends);
+          changed = true;
+        } else {
+          realDividends.failedAt[t] = Date.now();
+        }
+      }
+      if (!data) {
+        // sem token / sem rede: tenta de novo em 30 minutos
+        missing.slice(i).forEach((t) => (realDividends.failedAt[t] = Date.now()));
+        break;
+      }
+    }
+    if (changed) {
+      realDividends.version++;
+      safeLocalSet(REAL_DIVIDENDS_CACHE_KEY, JSON.stringify({ at: Date.now(), byTicker: realDividends.byTicker }));
+      scheduleRenderAll();
+      if (document.getElementById("view-dividend-agenda")?.classList.contains("active")) renderDividendAgendaView();
+      if (document.getElementById("view-asset-detail")?.classList.contains("active")) renderAssetDetailView();
+    }
+  } finally {
+    realDividends.loading = false;
+  }
+}
+
+// Eventos de proventos: reais (brapi) quando disponíveis; senão, os da lista embutida
+function getDividendEvents() {
+  if (dividendEventsMemo.version === realDividends.version) return dividendEventsMemo.list;
+  const realTickers = new Set(Object.keys(realDividends.byTicker));
+  const list = DIVIDEND_AGENDA_EVENTS.filter((ev) => !realTickers.has(ev.ticker));
+  Object.values(realDividends.byTicker).forEach((events) => list.push(...events));
+  dividendEventsMemo = { version: realDividends.version, list };
+  return list;
+}
+
 // Só entra provento cuja Data Com é igual ou posterior à compra (quantidade na Data Com > 0).
 // A janela "12M" começa na primeira compra quando a carteira tem menos de 1 ano.
 function getReceivedDividends() {
@@ -1033,7 +1154,7 @@ function getReceivedDividends() {
   const currentQty = {};
   for (const pos of getConsolidatedPositions()) currentQty[pos.ticker] = pos.qty;
 
-  for (const ev of DIVIDEND_AGENDA_EVENTS) {
+  for (const ev of getDividendEvents()) {
     if (!tickersEverHeld.has(ev.ticker)) continue;
     const fx = ev.currency === "USD" ? state.dollar.price : 1;
     if (ev.dataPgto > todayISO) {
@@ -1057,6 +1178,7 @@ function getEnrichedPositions() {
   // Base da variação do dia: o que você tinha ontem pelo fechamento anterior + o que comprou hoje
   // pelo preço pago (antes, quem comprou hoje via a variação do dia inteiro, de antes da compra)
   const todayISO = localISODate();
+  const yearAgoISO = localISODate(new Date(Date.now() - 365 * 86400000));
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
   const ledgerYesterday = buildPositionLedger(localISODate(yesterday));
@@ -1080,8 +1202,17 @@ function getEnrichedPositions() {
     const currentTotal = pos.qty * live.price * fxNow; // sempre em R$
     const profit = currentTotal - pos.totalCost;
     const profitPct = pos.totalCost > 0 ? (profit / pos.totalCost) * 100 : 0;
-    const dy = info.dy || 0;
-    const estDividend = currentTotal * (dy / 100);
+    // Com proventos reais: estimativa = o que o ativo pagou por cota nos últimos 12 meses × sua quantidade
+    const realEvents = realDividends.byTicker[pos.ticker];
+    let dy = info.dy || 0;
+    let estDividend = currentTotal * (dy / 100);
+    if (realEvents) {
+      const paid12mPerShare = realEvents
+        .filter((e) => e.dataCom > yearAgoISO && e.dataCom <= todayISO)
+        .reduce((a, e) => a + e.amount, 0);
+      estDividend = paid12mPerShare * pos.qty * fxNow;
+      dy = live.price > 0 ? (paid12mPerShare / live.price) * 100 : 0;
+    }
 
     const prevClose = live.price / (1 + (Number(live.changePct) || 0) / 100);
     const qtyYesterday = ledgerYesterday[pos.ticker]?.qty || 0;
@@ -1662,6 +1793,7 @@ function openDividendAgendaView(category = "Ações", returnTo = "home") {
 
   renderDividendAgendaView();
   switchActiveView("dividend-agenda");
+  ensureRealDividends();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1682,7 +1814,7 @@ function renderDividendAgendaView() {
   const targetYm = `${state.agendaYear}-${String(state.agendaMonth + 1).padStart(2, "0")}`;
   const query = (state.agendaSearchQuery || "").trim().toUpperCase();
 
-  const events = DIVIDEND_AGENDA_EVENTS.filter((ev) => {
+  const events = getDividendEvents().filter((ev) => {
     if (ev.category !== state.agendaCategory) return false;
     const refDate = state.agendaDateType === "datacom" ? ev.dataCom : ev.dataPgto;
     if (!refDate.startsWith(targetYm)) return false;
@@ -1711,10 +1843,10 @@ function renderDividendAgendaView() {
     .map((ev) => {
       const info = getAssetInfo(ev.ticker);
       return `
-        <div class="agenda-event-row" data-agenda-ticker="${ev.ticker}">
+        <div class="agenda-event-row" data-agenda-ticker="${escapeHtml(ev.ticker)}">
           <div class="agenda-col-asset">
-            <span class="asset-logo-badge" style="background:${info.color}">${info.badge}</span>
-            <span class="agenda-ticker-label">${ev.ticker}</span>
+            <span class="asset-logo-badge" style="background:${info.color}">${escapeHtml(info.badge)}</span>
+            <span class="agenda-ticker-label">${escapeHtml(ev.ticker)}</span>
           </div>
           <div class="agenda-col-date">
             <span class="agenda-sub-lbl">Data Com</span>
@@ -1725,8 +1857,8 @@ function renderDividendAgendaView() {
             <span class="agenda-date-val">${fmtShortDateBR(ev.dataPgto)}</span>
           </div>
           <div class="agenda-col-val">
-            <span class="agenda-sub-lbl">${ev.kind}</span>
-            <span class="agenda-amount-val">${fmtCurrency(ev.amount, ev.currency)}</span>
+            <span class="agenda-sub-lbl">${escapeHtml(ev.kind)}</span>
+            <span class="agenda-amount-val">${fmtPerShare(ev.amount, ev.currency)}</span>
           </div>
         </div>
       `;
@@ -2244,12 +2376,24 @@ function renderAssetDetailView() {
   favBtn.innerHTML = isFav ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>' : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"></path></svg>';
   favBtn.classList.toggle("active", isFav);
 
-  const var12m = info.returns?.["1A"] ?? live.changePct ?? 0;
+  // Retornos reais (histórico); enquanto carregam mostra "…"; sem histórico disponível, o catálogo de referência
+  const isTesouro = assetType === "Tesouro Direto";
+  const rr = isTesouro ? { status: "failed" } : getRealReturns(ticker, assetType);
+  const quoteMode = state.detailQuoteMode === "padrao" ? "padrao" : "ajustada";
+  const retFor = (mode, key) => {
+    if (rr.status === "ok") return rr.data?.[mode]?.[key] ?? null;
+    if (rr.status === "loading") return undefined;
+    return info.returns?.[key] ?? null;
+  };
+  const fmtRet = (v) => (v === undefined ? "…" : v === null ? "—" : fmtPlainPct(v));
+
+  // Variação (12 meses) = só o preço, de hoje contra o fechamento de 1 ano atrás
+  const var12m = retFor("padrao", "1A");
   document.getElementById("det-cotacao").textContent = live.price > 0 ? fmtAssetPrice(live.price, assetType) : "—";
 
   const var12mEl = document.getElementById("det-var-12m");
-  var12mEl.textContent = `${fmtPlainPct(var12m)} ${var12m >= 0 ? "▲" : "▼"}`;
-  var12mEl.className = `var-pill-badge ${var12m >= 0 ? "up" : "down"}`;
+  var12mEl.textContent = typeof var12m === "number" ? `${fmtPlainPct(var12m)} ${var12m >= 0 ? "▲" : "▼"}` : fmtRet(var12m);
+  var12mEl.className = `var-pill-badge ${typeof var12m === "number" ? (var12m >= 0 ? "up" : "down") : ""}`;
 
   document.getElementById("det-pl").textContent = fmtNum2(info.pl);
   document.getElementById("det-dy").textContent = `${fmtNum2(info.dy || 0)}%`;
@@ -2268,19 +2412,26 @@ function renderAssetDetailView() {
   };
 
   Object.entries(periodMap).forEach(([pKey, elId]) => {
-    const rawRet = info.returns?.[pKey] ?? 0;
+    const rawRet = retFor(quoteMode, pKey);
     let displayRet = rawRet;
-    if (state.detailRealReturn) {
+    if (typeof rawRet === "number" && state.detailRealReturn) {
       const yrs = periodYears[pKey];
       const inflationFactor = Math.pow(1 + ipcaAnnual / 100, yrs);
       displayRet = (((1 + rawRet / 100) / inflationFactor) - 1) * 100;
     }
     const el = document.getElementById(elId);
     if (el) {
-      el.textContent = fmtPlainPct(displayRet);
-      el.className = `ret-val ${displayRet >= 0 ? "up" : "down"}`;
+      el.textContent = fmtRet(displayRet);
+      el.className = `ret-val ${typeof displayRet === "number" ? (displayRet >= 0 ? "up" : "down") : ""}`;
     }
   });
+  const adjNote = document.querySelector("#dtab-visao .adjusted-note-box p");
+  if (adjNote) {
+    adjNote.textContent =
+      quoteMode === "ajustada"
+        ? "Rentabilidade ajustada por grupamentos, desdobramentos, bonificações e proventos."
+        : "Rentabilidade pela cotação padrão: só a variação do preço, sem proventos.";
+  }
 
   const periodLabels = {
     "7D": "7 dias",
@@ -2290,18 +2441,27 @@ function renderAssetDetailView() {
     "5A": "5 anos",
     "10A": "10 anos"
   };
-  const periodPctMap = {
-    "7D": (info.returns?.["1M"] || 0) * 0.25,
-    "30D": info.returns?.["1M"] || 0,
-    "6M": ((info.returns?.["3M"] || 0) + (info.returns?.["1A"] || 0)) / 2,
-    "1A": info.returns?.["1A"] || 0,
-    "5A": info.returns?.["5A"] || 0,
-    "10A": info.returns?.["10A"] || 0
-  };
-  const selPct = periodPctMap[state.detailPeriod] || 0;
-  const final100 = 100 * (1 + selPct / 100);
-  document.getElementById("sim-100-text").textContent =
-    `Se você tivesse investido R$ 100,00 há ${periodLabels[state.detailPeriod]}, hoje você teria: ${fmtBRL(final100)}`;
+  const periodPctMap =
+    rr.status === "ok"
+      ? rr.data[quoteMode]
+      : {
+          "7D": (info.returns?.["1M"] || 0) * 0.25,
+          "30D": info.returns?.["1M"] || 0,
+          "6M": ((info.returns?.["3M"] || 0) + (info.returns?.["1A"] || 0)) / 2,
+          "1A": info.returns?.["1A"] || 0,
+          "5A": info.returns?.["5A"] || 0,
+          "10A": info.returns?.["10A"] || 0
+        };
+  const selRaw = periodPctMap?.[state.detailPeriod];
+  const selPct = typeof selRaw === "number" ? selRaw : 0;
+  const simEl = document.getElementById("sim-100-text");
+  if (rr.status === "loading") {
+    simEl.textContent = `Calculando quanto R$ 100,00 investidos há ${periodLabels[state.detailPeriod]} valeriam hoje…`;
+  } else if (typeof selRaw !== "number") {
+    simEl.textContent = `Não há histórico de ${periodLabels[state.detailPeriod]} para ${ticker}.`;
+  } else {
+    simEl.textContent = `Se você tivesse investido R$ 100,00 há ${periodLabels[state.detailPeriod]}, hoje você teria: ${fmtBRL(100 * (1 + selPct / 100))}`;
+  }
 
   renderAssetHistoryChart(ticker, live.price, selPct, assetType);
 
@@ -2327,32 +2487,39 @@ function renderAssetDetailView() {
   if (provCard) {
     const qty = enriched?.qty || 1;
     const fxNow = isUsdType(assetType) ? state.dollar.price : 1;
-    const annualPerShare = live.price * fxNow * ((info.dy || 0) / 100);
-    const upcomingEvents = DIVIDEND_AGENDA_EVENTS.filter((e) => e.ticker === ticker);
-    const upcomingHtml =
-      upcomingEvents.length > 0
-        ? upcomingEvents
-            .map(
-              (ev) => `
+    const todayISO = localISODate();
+    const yearAgoISO = localISODate(new Date(Date.now() - 365 * 86400000));
+    const tickerEvents = getDividendEvents().filter((e) => e.ticker === ticker);
+    const hasReal = !!realDividends.byTicker[ticker];
+    // Com proventos reais: DY e provento/cota dos últimos 12 meses (pela Data Com); sem eles, o DY de referência
+    const paid12m = tickerEvents.filter((e) => e.dataCom > yearAgoISO && e.dataCom <= todayISO).reduce((a, e) => a + e.amount, 0);
+    const annualPerShare = hasReal ? paid12m * fxNow : live.price * fxNow * ((info.dy || 0) / 100);
+    const dy12m = hasReal ? (live.price > 0 ? (paid12m / live.price) * 100 : 0) : info.dy || 0;
+    // Próximos pagamentos + os dos últimos 12 meses (antes listava todos, sem ordem)
+    const shownEvents = tickerEvents
+      .filter((e) => e.dataPgto >= yearAgoISO)
+      .sort((a, b) => b.dataPgto.localeCompare(a.dataPgto));
+    const upcomingHtml = shownEvents
+      .map(
+        (ev) => `
               <div class="position-row">
                 <div class="pos-left">
-                  <span>${ev.kind} • Data Com ${fmtShortDateBR(ev.dataCom)}</span>
-                  <span>Pagamento em ${fmtShortDateBR(ev.dataPgto)}</span>
+                  <span>${escapeHtml(ev.kind)} • Data Com ${fmtShortDateBR(ev.dataCom)}</span>
+                  <span>${ev.dataPgto > todayISO ? "Pagamento em" : "Pago em"} ${fmtShortDateBR(ev.dataPgto)}</span>
                 </div>
                 <div class="pos-right">
-                  <span class="var-up">${fmtCurrency(ev.amount, ev.currency)} / cota</span>
+                  <span class="${ev.dataPgto > todayISO ? "" : "var-up"}">${fmtPerShare(ev.amount, ev.currency)} / cota</span>
                 </div>
               </div>`
-            )
-            .join("")
-        : "";
+      )
+      .join("");
 
     provCard.innerHTML = `
       <h3 class="section-subtitle">Proventos • ${safeTicker}</h3>
-      <div class="position-row"><div class="pos-left"><span>Dividend Yield (12M)</span></div><div class="pos-right"><span>${fmtNum2(info.dy || 0)}%</span></div></div>
-      <div class="position-row"><div class="pos-left"><span>Provento estimado / cota (12M)</span></div><div class="pos-right"><span>${fmtBRL(annualPerShare)}</span></div></div>
+      <div class="position-row"><div class="pos-left"><span>Dividend Yield (12M)</span></div><div class="pos-right"><span>${fmtNum2(dy12m)}%</span></div></div>
+      <div class="position-row"><div class="pos-left"><span>${hasReal ? "Proventos / cota (12M)" : "Provento estimado / cota (12M)"}</span></div><div class="pos-right"><span>${fmtBRL(annualPerShare)}</span></div></div>
       <div class="position-row"><div class="pos-left"><span>Projeção anual na sua posição</span></div><div class="pos-right"><span class="var-up sensitive-val">${fmtBRL(annualPerShare * qty)}</span></div></div>
-      ${upcomingHtml}
+      ${upcomingHtml ? `<h3 class="section-subtitle" style="margin:14px 0 8px;">Pagamentos (últimos 12 meses e próximos)</h3>${upcomingHtml}` : ""}
     `;
   }
 }
@@ -2382,6 +2549,111 @@ function renderAssetHistoryChart(ticker, currentPrice, periodPct, assetType = ge
       state.selectedTickerDetail === ticker && state.detailPeriod === period && state.detailQuoteMode === mode;
     if (stillSame) drawAssetHistoryChart(real.labels, real.series, assetType);
   });
+}
+
+/* VARIAÇÃO / RENTABILIDADE REAIS DO ATIVO
+   Antes a "Variação (12 meses)", a grade de rentabilidade (1M…10A) e o "Se você tivesse investido R$ 100"
+   usavam números fixos do catálogo (ex.: WEGE3 +41,5% quando o real era ~+4%). Agora vêm do histórico real:
+   "padrao" = só preço; "ajustada" = preço ajustado por proventos, desdobramentos e grupamentos. */
+const RETURN_PERIOD_DAYS = { "7D": 7, "1M": 30, "30D": 30, "3M": 91, "6M": 182, "1A": 365, "2A": 730, "5A": 1825, "10A": 3650 };
+const REAL_RETURNS_CACHE_KEY = "investe_returns_cache_v1";
+const REAL_RETURNS_TTL_MS = 6 * 60 * 60 * 1000;
+const realReturnsCache = (() => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(REAL_RETURNS_CACHE_KEY) || "{}");
+    const fresh = {};
+    Object.entries(saved).forEach(([t, v]) => {
+      if (v && v.data && Date.now() - v.at < REAL_RETURNS_TTL_MS) fresh[t] = { status: "ok", at: v.at, data: v.data };
+    });
+    return fresh;
+  } catch (e) {
+    return {};
+  }
+})();
+
+function computeReturnsFromBars(bars, nowPrice) {
+  const sorted = bars.filter((b) => b.close > 0 && b.ts > 0).sort((a, b) => a.ts - b.ts);
+  if (sorted.length < 2) return null;
+  const last = sorted[sorted.length - 1];
+  const nowClose = nowPrice > 0 ? nowPrice : last.close;
+  const nowAdj = (last.adj > 0 ? last.adj : last.close) * (nowClose / last.close);
+  const nowTs = Date.now() / 1000;
+  const out = { padrao: {}, ajustada: {} };
+  for (const [key, days] of Object.entries(RETURN_PERIOD_DAYS)) {
+    const target = nowTs - days * 86400;
+    if (sorted[0].ts > target + 20 * 86400) continue; // histórico não chega tão longe: fica "—"
+    let ref = sorted[0];
+    for (const b of sorted) {
+      if (b.ts <= target) ref = b;
+      else break;
+    }
+    out.padrao[key] = Number(((nowClose / ref.close - 1) * 100).toFixed(2));
+    out.ajustada[key] = Number(((nowAdj / (ref.adj > 0 ? ref.adj : ref.close) - 1) * 100).toFixed(2));
+  }
+  return out;
+}
+
+async function loadRealReturns(ticker, type) {
+  const nowPrice = state.liveQuotes[ticker]?.price || 0;
+  let daily = [];
+  let monthly = [];
+
+  if (B3_TYPES.includes(type)) {
+    const toBars = (data) =>
+      (data?.results?.[0]?.historicalDataPrice || []).map((h) => ({ ts: h.date, close: h.close, adj: h.adjustedClose }));
+    daily = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "1y", interval: "1d" }));
+    monthly = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "10y", interval: "1mo" }));
+  } else if (type === "Criptomoedas") {
+    try {
+      const res = await fetchWithTimeout(`https://economia.awesomeapi.com.br/json/daily/${encodeURIComponent(ticker)}-BRL/3650`);
+      const rows = res.ok ? await res.json() : [];
+      if (Array.isArray(rows)) daily = rows.map((r) => ({ ts: Number(r.timestamp), close: parseFloat(r.bid), adj: parseFloat(r.bid) }));
+    } catch (e) {
+      // sem histórico
+    }
+  }
+
+  if (!daily.length && !monthly.length) {
+    const symbol = yahooSymbolFor(ticker, type);
+    if (symbol) {
+      const toBars = (result) => {
+        const ts = result?.timestamp || [];
+        const closes = result?.indicators?.quote?.[0]?.close || [];
+        const adj = result?.indicators?.adjclose?.[0]?.adjclose || [];
+        return ts.map((t, i) => ({ ts: t, close: closes[i], adj: adj[i] }));
+      };
+      daily = toBars(await fetchYahooChart(symbol, "range=1y&interval=1d"));
+      if (daily.length) monthly = toBars(await fetchYahooChart(symbol, "range=10y&interval=1mo"));
+    }
+  }
+
+  // Diário para o último ano + mensal para os períodos longos
+  const firstDailyTs = daily.length ? Math.min(...daily.map((b) => b.ts)) : Infinity;
+  const bars = [...monthly.filter((b) => b.ts < firstDailyTs), ...daily];
+  return computeReturnsFromBars(bars, nowPrice);
+}
+
+// { status: "ok" | "loading" | "failed", data }. Dispara o carregamento na primeira vez.
+function getRealReturns(ticker, type) {
+  const entry = realReturnsCache[ticker];
+  if (entry && (entry.status !== "failed" || Date.now() - entry.at < 30 * 60 * 1000)) return entry;
+  realReturnsCache[ticker] = { status: "loading", at: Date.now(), data: null };
+  loadRealReturns(ticker, type)
+    .catch(() => null)
+    .then((data) => {
+      realReturnsCache[ticker] = data ? { status: "ok", at: Date.now(), data } : { status: "failed", at: Date.now(), data: null };
+      if (data) {
+        const toSave = {};
+        Object.entries(realReturnsCache).forEach(([t, v]) => {
+          if (v.status === "ok") toSave[t] = { at: v.at, data: v.data };
+        });
+        safeLocalSet(REAL_RETURNS_CACHE_KEY, JSON.stringify(toSave));
+      }
+      if (state.selectedTickerDetail === ticker && document.getElementById("view-asset-detail")?.classList.contains("active")) {
+        renderAssetDetailView();
+      }
+    });
+  return realReturnsCache[ticker];
 }
 
 const assetHistoryCache = {};
@@ -2528,6 +2800,7 @@ function drawAssetHistoryChart(labels, series, assetType) {
 }
 
 function renderSummaryAndPositions() {
+  ensureRealDividends(); // baixa em segundo plano os proventos reais que faltam (cache de 12h)
   const enriched = getEnrichedPositions();
   let totalInvested = 0;
   let totalCurrent = 0;
@@ -2647,7 +2920,7 @@ function renderSummaryAndPositions() {
                 </div>
                 <div class="pos-right">
                   <strong class="var-up sensitive-val">${fmtBRL(ev.amountBRL)}</strong>
-                  <span>${fmtCurrency(ev.amount, ev.currency)}/cota</span>
+                  <span>${fmtPerShare(ev.amount, ev.currency)}/cota</span>
                 </div>
               </div>`
           )
@@ -2667,7 +2940,7 @@ function renderSummaryAndPositions() {
                 </div>
                 <div class="pos-right">
                   <strong class="sensitive-val">${fmtBRL(ev.amountBRL)}</strong>
-                  <span>${fmtCurrency(ev.amount, ev.currency)}/cota</span>
+                  <span>${fmtPerShare(ev.amount, ev.currency)}/cota</span>
                 </div>
               </div>`
           )
@@ -2685,7 +2958,7 @@ function renderSummaryAndPositions() {
               <div class="position-row">
                 <div class="pos-left">
                   <strong>${escapeHtml(p.ticker)}</strong>
-                  <span>DY est. ${p.dy.toFixed(1).replace(".", ",")}% a.a.</span>
+                  <span>${realDividends.byTicker[p.ticker] ? "DY 12M" : "DY est."} ${p.dy.toFixed(1).replace(".", ",")}% a.a.</span>
                 </div>
                 <div class="pos-right">
                   <strong class="sensitive-val">${fmtBRL(p.estDividend)}/ano</strong>
@@ -5784,7 +6057,10 @@ function openWeeklyPortfolioReportModal() {
 
   const todayISO = localISODate();
   const myTickers = new Set(positions.map((p) => p.ticker));
-  const upcomingDivs = DIVIDEND_AGENDA_EVENTS.filter((ev) => myTickers.has(ev.ticker) && ev.dataPgto >= todayISO).slice(0, 4);
+  const upcomingDivs = getDividendEvents()
+    .filter((ev) => myTickers.has(ev.ticker) && ev.dataPgto >= todayISO)
+    .sort((a, b) => a.dataPgto.localeCompare(b.dataPgto))
+    .slice(0, 4);
 
   titleEl.textContent = `Relatório Semanal · ${portfolioName}`;
   bodyEl.innerHTML = `
@@ -5931,7 +6207,7 @@ function evaluateInsightsPushTriggers() {
   // 4) Proventos pagos hoje
   if (state.insightsPrefs.dividends && positions.length > 0) {
     for (const pos of positions) {
-      const paidEvents = DIVIDEND_AGENDA_EVENTS.filter((ev) => ev.ticker === pos.ticker && ev.dataPgto === todayISO);
+      const paidEvents = getDividendEvents().filter((ev) => ev.ticker === pos.ticker && ev.dataPgto === todayISO);
       for (const ev of paidEvents) {
         const divKey = `${ev.ticker}-${ev.dataPgto}-${ev.kind}`;
         if (!state.lastNotifiedState.dividendsPaidKeys[divKey]) {
@@ -5940,7 +6216,7 @@ function evaluateInsightsPushTriggers() {
           const totalReceived = ev.amount * pos.qty;
           sendNativeMobileNotification(
             `Provento Pago · ${ev.ticker}`,
-            `${ev.kind} creditado hoje: ${fmtCurrency(ev.amount, ev.currency)}/cota (Total estimado: ${fmtCurrency(totalReceived, ev.currency)}).`,
+            `${ev.kind} creditado hoje: ${fmtPerShare(ev.amount, ev.currency)}/cota (Total estimado: ${fmtCurrency(totalReceived, ev.currency)}).`,
             divKey
           );
         }
@@ -6261,7 +6537,11 @@ function openIndicatorExplanationModal(infoKey) {
     const live = state.liveQuotes[state.selectedTickerDetail] || { price: info.price, changePct: info.changePct };
     let currentReading = "";
     if (infoKey === "cotacao") currentReading = `Cotação atual de ${info.ticker}: ${fmtBRL(live.price)}`;
-    else if (infoKey === "var12m") currentReading = `Variação em 12 meses de ${info.ticker}: ${fmtPlainPct(info.returns?.["1A"] ?? 0)}`;
+    else if (infoKey === "var12m") {
+      const rr = realReturnsCache[info.ticker];
+      const v = rr?.status === "ok" ? rr.data?.padrao?.["1A"] : info.returns?.["1A"];
+      currentReading = typeof v === "number" ? `Variação em 12 meses de ${info.ticker}: ${fmtPlainPct(v)}` : `Variação em 12 meses de ${info.ticker}: sem histórico suficiente`;
+    }
     else if (infoKey === "pl") currentReading = info.pl !== null ? `P/L atual de ${info.ticker}: ${info.pl.toFixed(2).replace(".", ",")}` : `${info.ticker} não utiliza múltiplo P/L.`;
     else if (infoKey === "dy") currentReading = `Dividend Yield (12M) de ${info.ticker}: ${info.dy.toFixed(2).replace(".", ",")}%`;
     else if (infoKey === "pvp") currentReading = info.pvp !== null ? `P/VP atual de ${info.ticker}: ${info.pvp.toFixed(2).replace(".", ",")}` : `${info.ticker} não utiliza múltiplo P/VP.`;
