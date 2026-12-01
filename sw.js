@@ -1,5 +1,5 @@
 // Troque a versão a cada publicação para os aparelhos baixarem os arquivos novos
-const CACHE_NAME = 'investe-v20-fontes-reais';
+const CACHE_NAME = 'investe-v21-servidor-dados';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase-config.js', './manifest.json', './favicon.ico', './icons/favicon-16x16.png', './icons/favicon-32x32.png', './icons/apple-touch-icon.png', './icons/icon-192x192.png', './icons/icon-512x512.png'];
 
 // Bibliotecas externas que o app precisa para abrir (Firebase SDK, Chart.js, fonte Inter).

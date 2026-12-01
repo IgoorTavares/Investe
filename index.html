@@ -1030,8 +1030,10 @@
           <button class="tab-pill" data-rclass="stocks"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="2" x2="12" y2="22"></line><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path></svg><span>Stocks</span></button>
           <button class="tab-pill" data-rclass="bdrs"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg><span>BDRs</span></button>
           <button class="tab-pill" data-rclass="cripto"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 21 7 21 17 12 22 3 17 3 7 12 2"></polygon><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line></svg><span>Criptomoedas</span></button>
+          <button class="tab-pill" data-rclass="tesouro"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 22 7 12 2"></polygon><line x1="6" y1="7" x2="6" y2="18"></line><line x1="10" y1="7" x2="10" y2="18"></line><line x1="14" y1="7" x2="14" y2="18"></line><line x1="18" y1="7" x2="18" y2="18"></line><line x1="3" y1="21" x2="21" y2="21"></line></svg><span>Tesouro Direto</span></button>
         </div>
 
+        <p id="rankings-data-status" class="muted-sub" style="margin:4px 2px 10px;"></p>
         <div id="rankings-category-grid" class="rankings-tiles-grid"></div>
       </section>
 
@@ -1074,6 +1076,8 @@
           <input type="search" id="ranking-search-input" class="input-field" placeholder="Filtrar ticker ou empresa..." style="margin-bottom:10px; height:38px; font-size:13px;" />
           <div id="ranking-columns-chips" class="ranking-col-chips-wrap"></div>
         </div>
+
+        <p id="ranking-detail-status" class="muted-sub" style="margin:0 2px 10px;"></p>
 
         <!-- TABELA HORIZONTAL COM COLUNA ATIVO FIXA À ESQUERDA -->
         <div class="card table-card-flush ranking-table-wrapper">
@@ -1728,7 +1732,7 @@
 
         <div class="form-group autocomplete-wrap">
           <label for="asset-ticker">Ativo (Ticker)</label>
-          <input type="text" id="asset-ticker" class="input-field" placeholder="EX: TAEE11, PETR3, IVVB11, IPCA+2037" required />
+          <input type="text" id="asset-ticker" class="input-field" placeholder="EX: TAEE11, PETR3, IVVB11, IPCA+2035" required />
           <div id="ticker-suggestions" class="suggestions-dropdown hidden"></div>
         </div>
 

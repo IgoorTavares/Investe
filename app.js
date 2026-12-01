@@ -94,7 +94,7 @@ function brapiUrl(path, params = {}) {
 function yahooSymbolFor(ticker, type) {
   const t = (ticker || "").toUpperCase();
   if (!t) return null;
-  if (type === "Tesouro Direto" || t.startsWith("IPCA") || t.startsWith("SELIC") || t.startsWith("PREFIXADO")) return null;
+  if (type === "Tesouro Direto" || isTesouroTicker(t)) return null;
   if (type === "Criptomoedas") return `${t}-BRL`;
   if (isUsdType(type)) return t;
   return `${t}.SA`;
@@ -139,7 +139,44 @@ function brapiFetch(path, params = {}, timeoutMs = 8000) {
   return p;
 }
 
+/* SERVIDOR DE DADOS PRÓPRIO (Cloudflare Worker grátis — ver ATUALIZAÇÃO/cloudflare-worker/LEIA-ME.md)
+   O navegador não consegue ler Yahoo Finance, B3 e Tesouro direto (bloqueio CORS) e o plano grátis
+   da brapi só aceita 1 ativo por consulta, histórico de até 3 meses e não dá proventos/fundamentos.
+   Com o endereço do Worker aqui, rankings, proventos, histórico longo e Tesouro passam a ser reais.
+   Vazio = o app continua funcionando só com a brapi grátis e os valores de referência. */
+const DATA_PROXY_URL = "";
+const dataProxyBase = (() => {
+  let url = DATA_PROXY_URL;
+  try {
+    url = localStorage.getItem("investe_data_proxy") || url; // permite testar outro endereço sem editar o código
+  } catch (e) {}
+  return String(url || "").trim().replace(/\/+$/, "");
+})();
+const hasDataProxy = () => !!dataProxyBase;
+
+async function proxyFetch(path, params = {}, timeoutMs = 15000) {
+  if (!dataProxyBase) return null;
+  try {
+    const qs = new URLSearchParams(params).toString();
+    const res = await fetchWithTimeout(`${dataProxyBase}${path}${qs ? `?${qs}` : ""}`, {}, timeoutMs);
+    if (!res.ok) return null;
+    return await res.json();
+  } catch (e) {
+    console.warn("Servidor de dados indisponível:", path, e?.message || e);
+    return null;
+  }
+}
+
+// brapi grátis: só aceita estes períodos de histórico
+const BRAPI_FREE_RANGES = ["1d", "5d", "1mo", "3mo"];
+
 async function fetchYahooChart(symbol, query, timeoutMs = 8000) {
+  if (hasDataProxy()) {
+    const params = Object.fromEntries(new URLSearchParams(query));
+    const json = await proxyFetch("/chart", { symbol, ...params }, timeoutMs + 4000);
+    const result = json?.chart?.result?.[0];
+    if (result) return result;
+  }
   const yahooUrl = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(symbol)}?${query}`;
   for (const buildProxy of CORS_PROXIES) {
     try {
@@ -713,6 +750,21 @@ function getAssetInfo(ticker) {
   const t = (ticker || "").toUpperCase();
   const found = ASSET_CATALOG.find((a) => a.ticker === t);
   if (found) return found;
+  // Ativo da lista ampliada dos rankings: tipo certo e dados reais, se já carregados
+  let extraType = null;
+  try {
+    extraType = RANKING_EXTRA_TYPE[t] || null; // (declarado mais abaixo no arquivo)
+  } catch (e) {}
+  if (extraType) {
+    const extra = buildRankingExtraAsset(t);
+    const f = rankingData.byTicker[t]?.data;
+    return {
+      ticker: t, name: extra?.name || t, type: RANKING_EXTRA_TYPE[t], sector: extra?.sector || "—",
+      price: null, changePct: 0, pl: f?.pl ?? null, dy: f?.dy ?? 0, pvp: f?.pvp ?? null, roe: f?.roe ?? null,
+      color: "#23262f", badge: t.slice(0, 4),
+      returns: { "1M": 0, "3M": 0, "1A": 0, "2A": 0, "5A": 0, "10A": 0 }
+    };
+  }
   return {
     ticker: t,
     name: t,
@@ -775,9 +827,12 @@ async function fetchHistoricalClosePrice(tickerRaw, dateStr, typeHint = null) {
   const ticker = (tickerRaw || "").trim().toUpperCase();
   if (!ticker || !dateStr) return null;
 
-  if (ticker.startsWith("IPCA") || ticker.startsWith("SELIC") || ticker.startsWith("PREFIXADO")) {
+  if ((typeHint || getAssetInfo(ticker).type) === "Tesouro Direto" || isTesouroTicker(ticker)) {
+    // Preço oficial de compra do Tesouro naquele dia (servidor de dados); sem servidor, o preço atual/referência
+    const official = await fetchTesouroPriceOnDate(ticker, dateStr);
+    if (official) return official;
     const found = ASSET_CATALOG.find((a) => a.ticker === ticker);
-    return found ? { price: found.price, source: "Referência" } : null;
+    return found ? { price: found.price, source: found.tesouro ? "Tesouro (hoje)" : "Referência" } : null;
   }
 
   const targetTs = Math.floor(new Date(`${dateStr}T23:59:59`).getTime() / 1000);
@@ -798,7 +853,8 @@ async function fetchHistoricalClosePrice(tickerRaw, dateStr, typeHint = null) {
   const assetType = typeHint || getAssetInfo(ticker).type;
   const isB3 = canUseBrapi(assetType); // B3 e ações americanas pela brapi
 
-  if (isB3) {
+  // brapi grátis só tem 3 meses de histórico; datas mais antigas vão direto para o Yahoo (servidor de dados)
+  if (isB3 && BRAPI_FREE_RANGES.includes(range)) {
     try {
       const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range, interval: "1d" });
       if (data) {
@@ -1037,7 +1093,7 @@ function getCurrentQuote(ticker, fallbackPrice = 0) {
 /* PROVENTOS REAIS (brapi) — a agenda embutida tinha datas/valores errados e eventos inexistentes.
    Agora os ativos da B3 usam os proventos oficiais da brapi; a lista embutida fica só como reserva
    (sem internet / sem token) e para Stocks, REITs e ETFs internacionais. */
-const REAL_DIVIDENDS_CACHE_KEY = "investe_dividends_cache_v1";
+const REAL_DIVIDENDS_CACHE_KEY = "investe_dividends_cache_v2"; // v2: fonte oficial B3 (via servidor de dados)
 const REAL_DIVIDENDS_TTL_MS = 12 * 60 * 60 * 1000;
 const realDividends = { byTicker: {}, failedAt: {}, version: 0, loading: false };
 let dividendEventsMemo = { version: -1, list: [] };
@@ -1103,24 +1159,34 @@ async function ensureRealDividends() {
     (t) => !realDividends.byTicker[t] && !(realDividends.failedAt[t] && now - realDividends.failedAt[t] < 30 * 60 * 1000)
   );
   if (!missing.length) return;
+  // Proventos oficiais vêm da B3 pelo servidor de dados (a brapi grátis não fornece proventos).
+  // Sem servidor: fica a agenda embutida.
+  if (!hasDataProxy()) {
+    missing.forEach((t) => (realDividends.failedAt[t] = now));
+    return;
+  }
   realDividends.loading = true;
   try {
     let changed = false;
     for (let i = 0; i < missing.length; i += 10) {
       const batch = missing.slice(i, i + 10);
-      const data = await brapiFetch(`/quote/${batch.join(",")}`, { dividends: "true" }, 15000);
-      const results = Array.isArray(data?.results) ? data.results : [];
+      const data = await proxyFetch("/dividends", { tickers: batch.join(",") }, 25000);
+      const results = data?.results || {};
       for (const t of batch) {
-        const row = results.find((r) => String(r.symbol || "").toUpperCase() === t);
-        if (row && row.dividendsData) {
-          realDividends.byTicker[t] = normalizeBrapiDividends(t, row.dividendsData.cashDividends);
+        const row = results[t];
+        // ETFs e ativos sem provento na B3 voltam com lista vazia: não usa a agenda embutida para eles
+        if (row && Array.isArray(row.events)) {
+          realDividends.byTicker[t] = normalizeBrapiDividends(
+            t,
+            row.events.map((e) => ({ lastDatePrior: e.dataCom, paymentDate: e.dataPgto || "", rate: e.amount, label: e.label }))
+          ).map((e) => ({ ...e, source: "B3" }));
           changed = true;
         } else {
           realDividends.failedAt[t] = Date.now();
         }
       }
       if (!data) {
-        // sem token / sem rede: tenta de novo em 30 minutos
+        // sem rede: tenta de novo em 30 minutos
         missing.slice(i).forEach((t) => (realDividends.failedAt[t] = Date.now()));
         break;
       }
@@ -1359,30 +1425,172 @@ async function fetchCryptoQuotes(tickers) {
   }
 }
 
+/* TESOURO DIRETO — PREÇOS E TAXAS OFICIAIS (Tesouro Transparente, via servidor de dados)
+   Antes: só 2 títulos com preço fixo (o "IPCA+2037" nem existe na lista oficial).
+   Agora: todos os títulos do dia, com taxa e PU de compra/resgate. O valor da posição usa o PU de
+   resgate (o que você recebe se vender hoje); o preço de compra sugerido usa o PU de compra da data. */
+const TESOURO_CACHE_KEY = "investe_tesouro_cache_v1";
+const TESOURO_TTL_MS = 3 * 60 * 60 * 1000;
+const tesouroState = { dataBase: null, at: 0, loading: null, byTicker: {}, priceOnDate: {} };
+
+function isTesouroTicker(ticker) {
+  return /^(IPCA\+|SELIC|PREFIXADO|IGPM\+|RENDA\+|EDUCA\+)/.test(String(ticker || "").toUpperCase());
+}
+
+// "Tesouro IPCA+ com Juros Semestrais" + 2037-05-15 -> "IPCA+JS2037"
+function tesouroTickerFor(tipo, vencimento) {
+  const t = String(tipo || "").toUpperCase();
+  const y = String(vencimento || "").slice(0, 4);
+  const js = t.includes("JUROS SEMESTRAIS") ? "JS" : "";
+  if (t.includes("SELIC")) return `SELIC${y}`;
+  if (t.includes("IPCA")) return `IPCA+${js}${y}`;
+  if (t.includes("IGPM")) return `IGPM+${js}${y}`;
+  if (t.includes("PREFIXADO")) return `PREFIXADO${js}${y}`;
+  if (t.includes("RENDA+")) return `RENDA+${y}`;
+  if (t.includes("EDUCA+")) return `EDUCA+${y}`;
+  return null;
+}
+
+function tesouroSectorFor(tipo) {
+  const t = String(tipo || "").toUpperCase();
+  if (t.includes("SELIC")) return "Pós-fixado (Selic)";
+  if (t.includes("RENDA+")) return "Renda+ (aposentadoria)";
+  if (t.includes("EDUCA+")) return "Educa+ (educação)";
+  if (t.includes("IPCA")) return "Inflação (IPCA+)";
+  if (t.includes("IGPM")) return "Inflação (IGP-M)";
+  return "Prefixado";
+}
+
+function applyTesouroTitles(payload) {
+  if (!payload || !Array.isArray(payload.titulos) || !payload.titulos.length) return false;
+  const byTicker = {};
+  for (const r of payload.titulos) {
+    const ticker = tesouroTickerFor(r.tipo, r.vencimento);
+    if (!ticker || byTicker[ticker] || !(r.puVenda > 0 || r.puCompra > 0)) continue;
+    const price = r.puVenda > 0 ? r.puVenda : r.puCompra;
+    const changePct = r.puVendaAnterior > 0 && r.puVenda > 0 ? Number(((r.puVenda / r.puVendaAnterior - 1) * 100).toFixed(2)) : 0;
+    byTicker[ticker] = { ...r, ticker, price, changePct, dataBase: payload.dataBase };
+  }
+  tesouroState.byTicker = byTicker;
+  tesouroState.dataBase = payload.dataBase;
+
+  // Catálogo: atualiza/insere os títulos reais; os antigos que não existem mais ficam sem preço inventado
+  for (const entry of ASSET_CATALOG.filter((a) => a.type === "Tesouro Direto")) {
+    if (!byTicker[entry.ticker]) {
+      entry.tesouroInactive = true;
+      entry.price = null; // posição antiga passa a usar o preço pago, não um valor fictício
+    }
+  }
+  for (const r of Object.values(byTicker)) {
+    let entry = ASSET_CATALOG.find((a) => a.ticker === r.ticker);
+    if (!entry) {
+      entry = {
+        ticker: r.ticker, type: "Tesouro Direto", marketCapB: null, pl: null, dy: 0, pvp: null, roe: null,
+        netMargin: null, revenueB: null, netProfitB: null, cashB: null, profitGrowth5y: null, revGrowth5y: null,
+        neverLostMoney: null, popularityRank: null, color: "#065f46", badge: "TD",
+        returns: { "1M": null, "3M": null, "1A": null, "2A": null, "5A": null, "10A": null }
+      };
+      ASSET_CATALOG.push(entry);
+    }
+    entry.name = `${r.tipo} ${r.vencimento.slice(0, 4)}`;
+    entry.sector = tesouroSectorFor(r.tipo);
+    entry.price = r.price;
+    entry.changePct = r.changePct;
+    entry.tesouroInactive = false;
+    entry.tesouro = {
+      tipo: r.tipo, vencimento: r.vencimento, taxaCompra: r.taxaCompra, taxaVenda: r.taxaVenda,
+      puCompra: r.puCompra, puVenda: r.puVenda, dataBase: payload.dataBase
+    };
+    state.liveQuotes[r.ticker] = { price: r.price, changePct: r.changePct };
+  }
+  return true;
+}
+
+(function hydrateTesouroCache() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(TESOURO_CACHE_KEY) || "null");
+    if (saved && saved.payload && Date.now() - saved.at < 7 * 24 * 60 * 60 * 1000) {
+      // Mesmo vencido o cache serve para abrir rápido; a atualização vem em seguida
+      queueMicrotask(() => {
+        if (applyTesouroTitles(saved.payload)) tesouroState.at = saved.at;
+      });
+    }
+  } catch (e) {}
+})();
+
+function fetchTesouroPrices(force = false) {
+  if (!hasDataProxy()) return Promise.resolve(false);
+  if (!force && tesouroState.at && Date.now() - tesouroState.at < TESOURO_TTL_MS) return Promise.resolve(true);
+  if (tesouroState.loading) return tesouroState.loading;
+  tesouroState.loading = proxyFetch("/tesouro", {}, 25000)
+    .then((payload) => {
+      if (!applyTesouroTitles(payload)) return false;
+      tesouroState.at = Date.now();
+      safeLocalSet(TESOURO_CACHE_KEY, JSON.stringify({ at: tesouroState.at, payload }));
+      scheduleRenderAll();
+      if (document.getElementById("view-ranking-detail")?.classList.contains("active")) renderRankingDetailView();
+      if (document.getElementById("view-rankings")?.classList.contains("active")) renderRankingsDataStatus();
+      return true;
+    })
+    .finally(() => {
+      tesouroState.loading = null;
+    });
+  return tesouroState.loading;
+}
+
+// PU de compra oficial na data da operação (ou no último dia útil antes dela)
+async function fetchTesouroPriceOnDate(ticker, dateStr) {
+  if (!hasDataProxy() || !dateStr) return null;
+  const key = `${ticker}|${dateStr}`;
+  if (tesouroState.priceOnDate[key]) return tesouroState.priceOnDate[key];
+  const payload = await proxyFetch("/tesouro", { date: dateStr }, 30000);
+  const row = (payload?.titulos || []).find((r) => tesouroTickerFor(r.tipo, r.vencimento) === ticker);
+  if (!row) return null;
+  const price = row.puCompra > 0 ? row.puCompra : row.puVenda;
+  if (!(price > 0)) return null;
+  const [y, m, d] = String(payload.dataBase).split("-");
+  const result = { price: Number(price.toFixed(2)), source: `PU compra ${d}/${m}/${y}` };
+  tesouroState.priceOnDate[key] = result;
+  return result;
+}
+
 async function fetchQuoteForPosition(pos) {
   let quote = canUseBrapi(pos.type) ? await fetchBrapiQuote(pos.ticker) : null;
   if (!quote) quote = await fetchYahooQuote(pos.ticker, pos.type);
   if (quote) state.liveQuotes[pos.ticker] = quote;
 }
 
-// Até 10 ativos por chamada (antes: uma chamada por ativo, e só da carteira).
+// Cotações de vários ativos. Com o servidor de dados: até 50 por chamada (Yahoo).
+// Sem ele: brapi grátis, um ativo por requisição (o plano grátis recusa lotes com erro 400).
 // Devolve os tickers que vieram com preço.
-async function fetchBrapiQuotesBatch(tickers) {
+async function fetchBrapiQuotesBatch(tickers, typeOf = {}) {
   const found = new Set();
   const list = [...new Set(tickers.map((t) => String(t).toUpperCase()))].filter((t) => /^[A-Z0-9.^]{1,12}$/.test(t));
-  for (let i = 0; i < list.length; i += 10) {
-    const batch = list.slice(i, i + 10);
-    const data = await brapiFetch(`/quote/${batch.map(encodeURIComponent).join(",")}`, {}, 10000);
-    if (!data) break; // sem token / sem rede: o resto cai no Yahoo / catálogo
-    for (const r of data.results || []) {
-      const sym = String(r.symbol || "").toUpperCase().replace(/\.SA$/, "");
-      if (batch.includes(sym) && typeof r.regularMarketPrice === "number" && r.regularMarketPrice > 0) {
-        state.liveQuotes[sym] = {
-          price: r.regularMarketPrice,
-          changePct: typeof r.regularMarketChangePercent === "number" ? r.regularMarketChangePercent : 0
-        };
-        found.add(sym);
+
+  if (hasDataProxy()) {
+    const symOf = {};
+    list.forEach((t) => {
+      const s = yahooSymbolFor(t, typeOf[t] || getAssetInfo(t).type);
+      if (s) symOf[s.toUpperCase()] = t;
+    });
+    const symbols = Object.keys(symOf);
+    for (let i = 0; i < symbols.length; i += 50) {
+      const data = await proxyFetch("/quote", { symbols: symbols.slice(i, i + 50).join(",") });
+      for (const r of data?.results || []) {
+        const t = symOf[String(r.symbol || "").toUpperCase()];
+        if (t && r.price > 0) {
+          state.liveQuotes[t] = { price: r.price, changePct: typeof r.changePct === "number" ? r.changePct : 0 };
+          found.add(t);
+        }
       }
+    }
+  }
+
+  for (const t of list.filter((x) => !found.has(x))) {
+    const q = await fetchBrapiQuote(t);
+    if (q) {
+      state.liveQuotes[t] = q;
+      found.add(t);
     }
   }
   return found;
@@ -1437,8 +1645,9 @@ async function runLiveQuotesRefresh(showFeedback = false) {
       fetchDollarRate(),
       fetchMarketIndicesData(),
       fetchCryptoQuotes(cryptoTickers),
+      fetchTesouroPrices(),
       (async () => {
-        const found = await fetchBrapiQuotesBatch(brapiTickers);
+        const found = await fetchBrapiQuotesBatch(brapiTickers, typeOf);
         // Reserva: posições da carteira que a brapi não trouxe tentam o Yahoo
         const missing = positions.filter((p) => p.type !== "Criptomoedas" && !found.has(p.ticker));
         await Promise.allSettled(missing.map((pos) => fetchQuoteForPosition(pos)));
@@ -2483,6 +2692,7 @@ function renderAssetDetailView() {
   const retFor = (mode, key) => {
     if (rr.status === "ok") return rr.data?.[mode]?.[key] ?? null;
     if (rr.status === "loading") return undefined;
+    if (isTesouro) return null; // não há série histórica de preço do título: nada de número inventado
     return info.returns?.[key] ?? null;
   };
   const fmtRet = (v) => (v === undefined ? "…" : v === null ? "—" : fmtPlainPct(v));
@@ -2515,6 +2725,25 @@ function renderAssetDetailView() {
   document.getElementById("det-dy").textContent = showNum(dyShown, "%");
   document.getElementById("det-pvp").textContent = showNum(pick(fd?.pvp ?? null, info.pvp ?? null));
   document.getElementById("det-roe").textContent = showNum(pick(fd?.roe ?? null, info.roe ?? null), "%");
+
+  // Tesouro Direto: no lugar de P/L, DY, P/VP e ROE mostra taxas, preço de compra e vencimento oficiais
+  const fundCells = { "det-pl": "P/L", "det-dy": "DY", "det-pvp": "P/VP", "det-roe": "ROE" };
+  const td = isTesouro ? info.tesouro : null;
+  const tdLabels = { "det-pl": "Taxa de compra", "det-dy": "Taxa de resgate", "det-pvp": "Preço de compra", "det-roe": "Vencimento" };
+  Object.entries(fundCells).forEach(([id, label]) => {
+    const cell = document.getElementById(id)?.closest(".fund-cell");
+    const span = cell?.querySelector(".fund-label span");
+    const dot = cell?.querySelector(".info-dot");
+    if (span) span.textContent = isTesouro ? tdLabels[id] : label;
+    if (dot) dot.style.display = isTesouro ? "none" : "";
+  });
+  if (isTesouro) {
+    document.getElementById("det-pl").textContent = td ? fmtTdRate(td.taxaCompra) : "—";
+    document.getElementById("det-dy").textContent = td ? fmtTdRate(td.taxaVenda) : "—";
+    document.getElementById("det-pvp").textContent = td && td.puCompra > 0 ? fmtBRL(td.puCompra) : "—";
+    document.getElementById("det-roe").textContent = td ? td.vencimento.split("-").reverse().join("/") : "—";
+    if (!td && !tesouroState.at && hasDataProxy()) fetchTesouroPrices().then((ok) => ok && state.selectedTickerDetail === ticker && renderAssetDetailView());
+  }
 
   const ipcaAnnual = state.macro.ipca || 4.63;
   const periodYears = { "1M": 1 / 12, "3M": 0.25, "1A": 1, "2A": 2, "5A": 5, "10A": 10 };
@@ -2560,6 +2789,8 @@ function renderAssetDetailView() {
   const periodPctMap =
     rr.status === "ok"
       ? rr.data[quoteMode]
+      : isTesouro
+      ? {} // título do Tesouro: sem série histórica, não simula com número de referência
       : {
           "7D": (info.returns?.["1M"] || 0) * 0.25,
           "30D": info.returns?.["1M"] || 0,
@@ -2714,11 +2945,11 @@ async function loadRealReturns(ticker, type) {
   let daily = [];
   let monthly = [];
 
-  if (canUseBrapi(type)) {
+  if (canUseBrapi(type) && !hasDataProxy()) {
+    // brapi grátis: no máximo 3 meses (dá 7D/1M/3M; 12 meses em diante precisa do servidor de dados)
     const toBars = (data) =>
       (data?.results?.[0]?.historicalDataPrice || []).map((h) => ({ ts: h.date, close: h.close, adj: h.adjustedClose }));
-    daily = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "1y", interval: "1d" }));
-    monthly = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "10y", interval: "1mo" }));
+    daily = toBars(await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: "3mo", interval: "1d" }));
   } else if (type === "Criptomoedas") {
     try {
       const res = await fetchWithTimeout(`https://economia.awesomeapi.com.br/json/daily/${encodeURIComponent(ticker)}-BRL/3650`);
@@ -2768,6 +2999,7 @@ function getRealReturns(ticker, type) {
       if (state.selectedTickerDetail === ticker && document.getElementById("view-asset-detail")?.classList.contains("active")) {
         renderAssetDetailView();
       }
+      if (data && document.getElementById("view-ranking-detail")?.classList.contains("active")) renderRankingDetailView();
     });
   return realReturnsCache[ticker];
 }
@@ -2793,11 +3025,23 @@ function getRealFundamentals(ticker, type) {
   const entry = realFundamentalsCache[ticker];
   if (entry && (entry.status !== "failed" || Date.now() - entry.at < 30 * 60 * 1000)) return entry;
   realFundamentalsCache[ticker] = { status: "loading", at: Date.now(), data: null };
-  brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { modules: "defaultKeyStatistics,financialData", fundamental: "true" }, 12000)
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  // Servidor de dados: P/L, P/VP, ROE e DY reais (Yahoo). Sem ele: brapi grátis (só P/L; módulos são pagos)
+  const symbol = yahooSymbolFor(ticker, type);
+  const request = hasDataProxy() && symbol
+    ? proxyFetch("/fundamentals", { symbols: symbol }, 25000).then((j) => {
+        const f = j?.results?.[symbol];
+        if (f && f.price > 0) {
+          rankingData.byTicker[ticker] = { at: Date.now(), data: f }; // aproveita nos rankings
+          return { results: [{ priceEarnings: f.pl, defaultKeyStatistics: { priceToBook: f.pvp, dividendYield: f.dy != null ? f.dy / 100 : null }, financialData: { returnOnEquity: f.roe != null ? f.roe / 100 : null } }] };
+        }
+        return null;
+      })
+    : brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { fundamental: "true" }, 12000);
+  request
     .catch(() => null)
     .then((json) => {
       const r = json?.results?.[0];
-      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
       const data = r
         ? {
             pl: num(r.priceEarnings),
@@ -2847,7 +3091,8 @@ const fmtHistoryLabel = (tsSeconds) =>
 async function fetchRealAssetHistory(ticker, assetType, period, mode) {
   // Ativos da B3: brapi primeiro (funciona direto do navegador quando há token)
   const bcfg = BRAPI_HISTORY_RANGES[period];
-  if (canUseBrapi(assetType) && bcfg) {
+  // brapi grátis só aceita até 3 meses: 6M/1A/5A/10A vão para o Yahoo (servidor de dados)
+  if (canUseBrapi(assetType) && bcfg && BRAPI_FREE_RANGES.includes(bcfg.range)) {
     const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range: bcfg.range, interval: bcfg.interval });
     const hist = data?.results?.[0]?.historicalDataPrice;
     if (Array.isArray(hist)) {
@@ -3268,8 +3513,8 @@ async function loadMonthEndCloses(ticker, type, fromISO) {
   }
 
   const interval = ageDays > 720 ? "1wk" : "1d";
-  if (canUseBrapi(type)) {
-    const range = ageDays <= 85 ? "3mo" : ageDays <= 175 ? "6mo" : ageDays <= 360 ? "1y" : ageDays <= 720 ? "2y" : ageDays <= 1800 ? "5y" : "max";
+  if (canUseBrapi(type) && ageDays <= 85) {
+    const range = "3mo"; // brapi grátis só tem até 3 meses; períodos maiores vão para o Yahoo (servidor de dados)
     const data = await brapiFetch(`/quote/${encodeURIComponent(ticker)}`, { range, interval });
     const hist = data?.results?.[0]?.historicalDataPrice;
     if (Array.isArray(hist) && hist.length) {
@@ -4013,7 +4258,7 @@ function renderSearchResults(query) {
   if (!container) return;
   const q = query.trim().toUpperCase();
   const filtered = ASSET_CATALOG.filter(
-    (a) => !q || a.ticker.includes(q) || a.name.toUpperCase().includes(q)
+    (a) => !a.tesouroInactive && (!q || a.ticker.includes(q) || a.name.toUpperCase().includes(q))
   );
   if (filtered.length === 0) {
     container.innerHTML = `<p class="empty-state">Nenhum ativo encontrado para "${escapeHtml(query.trim())}".</p>`;
@@ -4046,8 +4291,18 @@ function renderSearchResults(query) {
 /* =========================================================
    FERRAMENTA COMPLETA DE RANKINGS (HUB + TABELAS FUNDAMENTALISTAS)
    ========================================================= */
+// Moeda dos valores em bilhões: valor de mercado na moeda da cotação; balanço na moeda do balanço
+const rankCur = (a, field) => {
+  const cur = field === "marketCapB" ? a.quoteCurrency : a.finCurrency;
+  if (cur) return cur === "USD" ? "US$" : "R$";
+  return isUsdType(a.type) ? "US$" : "R$";
+};
+const fmtBillions = (a, field) => (a[field] != null ? `${rankCur(a, field)} ${a[field].toFixed(2).replace(".", ",")} B` : "—");
+const fmtRankPct = (v) => (typeof v === "number" && Number.isFinite(v) ? fmtPct(v) : "—");
+const fmtTdRate = (v) => (typeof v === "number" && v > 0 ? `${v.toFixed(2).replace(".", ",")} %` : "—");
+
 const RANKING_COLUMNS_DEF = {
-  marketCapB: { label: "Valor de Mercado", infoKey: "marketCapB", fmt: (a) => a.marketCapB != null ? `R$ ${a.marketCapB.toFixed(2).replace(".", ",")} B` : "—" },
+  marketCapB: { label: "Valor de Mercado", infoKey: "marketCapB", fmt: (a) => fmtBillions(a, "marketCapB") },
   pl:         { label: "P/L", infoKey: "pl", fmt: (a) => a.pl != null ? a.pl.toFixed(2).replace(".", ",") : "—" },
   pvp:        { label: "P/VP", infoKey: "pvp", fmt: (a) => a.pvp != null ? a.pvp.toFixed(2).replace(".", ",") : "—" },
   dy:         { label: "Dividend Yield", infoKey: "dy", fmt: (a) => `${(a.dy || 0).toFixed(2).replace(".", ",")} %` },
@@ -4055,20 +4310,28 @@ const RANKING_COLUMNS_DEF = {
   netMargin:  { label: "Margem Líquida", infoKey: "netMargin", fmt: (a) => a.netMargin != null ? `${a.netMargin.toFixed(2).replace(".", ",")} %` : "—" },
   sector:     { label: "Setor", fmt: (a) => a.sector || "—" },
   roe:        { label: "ROE", infoKey: "roe", fmt: (a) => a.roe != null ? `${a.roe.toFixed(2).replace(".", ",")} %` : "—" },
-  revenueB:   { label: "Receita Líq. (12M)", infoKey: "revenueB", fmt: (a) => a.revenueB != null ? `R$ ${a.revenueB.toFixed(2).replace(".", ",")} B` : "—" },
-  netProfitB: { label: "Lucro Líq. (12M)", infoKey: "netProfitB", fmt: (a) => a.netProfitB != null ? `R$ ${a.netProfitB.toFixed(2).replace(".", ",")} B` : "—" },
-  cashB:      { label: "Caixa Disponível", infoKey: "cashB", fmt: (a) => a.cashB != null ? `R$ ${a.cashB.toFixed(2).replace(".", ",")} B` : "—" },
+  revenueB:   { label: "Receita Líq. (12M)", infoKey: "revenueB", fmt: (a) => fmtBillions(a, "revenueB") },
+  netProfitB: { label: "Lucro Líq. (12M)", infoKey: "netProfitB", fmt: (a) => fmtBillions(a, "netProfitB") },
+  cashB:      { label: "Caixa Disponível", infoKey: "cashB", fmt: (a) => fmtBillions(a, "cashB") },
   grahamPrice:{ label: "Preço Justo (Graham)", infoKey: "grahamPrice", fmt: (a) => a.grahamPrice > 0 ? fmtAssetPrice(a.grahamPrice, a.type) : "—" },
   grahamUpside:{ label: "Desconto Graham", infoKey: "grahamUpside", fmt: (a) => a.grahamUpside != null ? `${a.grahamUpside >= 0 ? "+" : ""}${a.grahamUpside.toFixed(1).replace(".", ",")} %` : "—" },
   bazinPrice: { label: "Preço Teto (Bazin 6%)", infoKey: "bazinPrice", fmt: (a) => a.bazinPrice > 0 ? fmtAssetPrice(a.bazinPrice, a.type) : "—" },
   bazinUpside:{ label: "Margem Bazin", infoKey: "bazinUpside", fmt: (a) => a.bazinUpside != null ? `${a.bazinUpside >= 0 ? "+" : ""}${a.bazinUpside.toFixed(1).replace(".", ",")} %` : "—" },
   bhScore:    { label: "Score Buy & Hold", infoKey: "bhScore", fmt: (a) => `${a.bhScore}/100` },
   change24h:  { label: "Variação 24h", fmt: (a) => fmtPct(a.changePct) },
-  ret1M:      { label: "Variação 30 dias", fmt: (a) => fmtPct(a.returns?.["1M"] || 0) },
-  ret1A:      { label: "Variação 12 meses", infoKey: "var12m", fmt: (a) => fmtPct(a.returns?.["1A"] || 0) },
-  profitGrowth5y: { label: "Cresc. Lucro (5A)", infoKey: "profitGrowth5y", fmt: (a) => a.profitGrowth5y != null ? `${a.profitGrowth5y.toFixed(2).replace(".", ",")} %` : "—" },
-  revGrowth5y:    { label: "Cresc. Receita (5A)", infoKey: "revGrowth5y", fmt: (a) => a.revGrowth5y != null ? `${a.revGrowth5y.toFixed(2).replace(".", ",")} %` : "—" }
+  ret1M:      { label: "Variação 30 dias", fmt: (a) => fmtRankPct(a.ret1M) },
+  ret1A:      { label: "Variação 12 meses", infoKey: "var12m", fmt: (a) => fmtRankPct(a.ret1A) },
+  profitGrowth5y: { label: "Cresc. Lucro (a.a.)", infoKey: "profitGrowth5y", fmt: (a) => a.profitGrowth5y != null ? `${a.profitGrowth5y.toFixed(2).replace(".", ",")} %` : "—" },
+  revGrowth5y:    { label: "Cresc. Receita (a.a.)", infoKey: "revGrowth5y", fmt: (a) => a.revGrowth5y != null ? `${a.revGrowth5y.toFixed(2).replace(".", ",")} %` : "—" },
+  // Tesouro Direto (preços e taxas oficiais do dia)
+  taxaCompra: { label: "Taxa de Compra", fmt: (a) => fmtTdRate(a.taxaCompra) },
+  taxaVenda:  { label: "Taxa de Resgate", fmt: (a) => fmtTdRate(a.taxaVenda) },
+  puCompra:   { label: "Preço de Compra", fmt: (a) => (a.puCompra > 0 ? fmtBRL(a.puCompra) : "—") },
+  puVenda:    { label: "Preço de Resgate", fmt: (a) => (a.puVenda > 0 ? fmtBRL(a.puVenda) : "—") },
+  vencimentoTs: { label: "Vencimento", fmt: (a) => (a.vencimento ? a.vencimento.split("-").reverse().join("/") : "—") }
 };
+// Colunas que só fazem sentido para o Tesouro (escondidas no seletor das outras classes) e vice-versa
+const TESOURO_RANK_COLS = ["taxaCompra", "taxaVenda", "puCompra", "puVenda", "vencimentoTs", "sector", "change24h"];
 
 const RANKING_CATEGORIES_BY_CLASS = {
   acoes: [
@@ -4138,7 +4401,7 @@ const RANKING_CATEGORIES_BY_CLASS = {
       badge: "",
       icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="5"></circle><path d="M5 8c-1.5 2.5-1.5 5.5 0 8M19 8c1.5 2.5 1.5 5.5 0 8"></path></svg>`,
       subtitle: "Ações mais presentes nas carteiras dos investidores",
-      filter: (a) => a.type === "Ações",
+      filter: (a) => a.type === "Ações" && a.popularityRank != null,
       defaultSort: { field: "popularityRank", dir: "asc" },
       defaultCols: ["price", "dy", "pl", "pvp", "roe", "marketCapB", "sector"]
     },
@@ -4247,7 +4510,7 @@ const RANKING_CATEGORIES_BY_CLASS = {
       title: "Maiores Cresc. Lucro",
       badge: "",
       icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"></rect><polyline points="7 15 11 11 14 14 18 9"></polyline></svg>`,
-      subtitle: "Maior CAGR (crescimento anual composto) de lucros em 5 anos",
+      subtitle: "Crescimento anual composto do lucro nos últimos balanços anuais (até 3 anos)",
       filter: (a) => a.type === "Ações" && a.profitGrowth5y != null,
       defaultSort: { field: "profitGrowth5y", dir: "desc" },
       defaultCols: ["profitGrowth5y", "revGrowth5y", "roe", "pl", "netMargin", "price", "sector"]
@@ -4257,7 +4520,7 @@ const RANKING_CATEGORIES_BY_CLASS = {
       title: "Maiores Cresc. Receitas",
       badge: "",
       icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"></rect><polyline points="7 15 11 11 14 14 18 9"></polyline></svg>`,
-      subtitle: "Maior CAGR de receitas líquidas nos últimos 5 anos",
+      subtitle: "Crescimento anual composto da receita nos últimos balanços anuais (até 3 anos)",
       filter: (a) => a.type === "Ações" && a.revGrowth5y != null,
       defaultSort: { field: "revGrowth5y", dir: "desc" },
       defaultCols: ["revGrowth5y", "profitGrowth5y", "revenueB", "netMargin", "pl", "price", "sector"]
@@ -4300,7 +4563,7 @@ const RANKING_CATEGORIES_BY_CLASS = {
       badge: "",
       icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="12" r="5"></circle></svg>`,
       subtitle: "FIIs favoritos dos investidores",
-      filter: (a) => a.type === "FIIs",
+      filter: (a) => a.type === "FIIs" && a.popularityRank != null,
       defaultSort: { field: "popularityRank", dir: "asc" },
       defaultCols: ["price", "dy", "pvp", "marketCapB", "ret1A", "sector"]
     }
@@ -4390,15 +4653,270 @@ const RANKING_CATEGORIES_BY_CLASS = {
       defaultSort: { field: "ret1A", dir: "desc" },
       defaultCols: ["ret1A", "price", "change24h", "ret1M", "marketCapB", "sector"]
     }
+  ],
+  tesouro: [
+    {
+      key: "tesouro-ipca",
+      title: "Tesouro IPCA+",
+      badge: "Inflação",
+      icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>`,
+      subtitle: "Títulos atrelados ao IPCA, ordenados pela maior taxa real de compra",
+      filter: (a) => a.type === "Tesouro Direto" && a.tesouroTipo?.includes("IPCA"),
+      defaultSort: { field: "taxaCompra", dir: "desc" },
+      defaultCols: ["taxaCompra", "puCompra", "vencimentoTs", "taxaVenda", "puVenda", "change24h"]
+    },
+    {
+      key: "tesouro-prefixado",
+      title: "Tesouro Prefixado",
+      badge: "",
+      icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line></svg>`,
+      subtitle: "Taxa definida na compra, ordenados pela maior taxa",
+      filter: (a) => a.type === "Tesouro Direto" && a.tesouroTipo?.includes("Prefixado"),
+      defaultSort: { field: "taxaCompra", dir: "desc" },
+      defaultCols: ["taxaCompra", "puCompra", "vencimentoTs", "taxaVenda", "puVenda", "change24h"]
+    },
+    {
+      key: "tesouro-selic",
+      title: "Tesouro Selic",
+      badge: "Reserva",
+      icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l8 4v6c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V6z"></path></svg>`,
+      subtitle: "Pós-fixados (Selic + ágio/deságio), ideais para reserva de emergência",
+      filter: (a) => a.type === "Tesouro Direto" && a.tesouroTipo?.includes("Selic"),
+      defaultSort: { field: "vencimentoTs", dir: "asc" },
+      defaultCols: ["taxaCompra", "puCompra", "vencimentoTs", "taxaVenda", "puVenda", "change24h"]
+    },
+    {
+      key: "tesouro-renda-educa",
+      title: "Renda+ e Educa+",
+      badge: "",
+      icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10L12 5 2 10l10 5 10-5z"></path><path d="M6 12v5c3 2 9 2 12 0v-5"></path></svg>`,
+      subtitle: "Títulos para aposentadoria (Renda+) e educação (Educa+)",
+      filter: (a) => a.type === "Tesouro Direto" && /Renda\+|Educa\+/.test(a.tesouroTipo || ""),
+      defaultSort: { field: "vencimentoTs", dir: "asc" },
+      defaultCols: ["taxaCompra", "puCompra", "vencimentoTs", "puVenda", "sector", "change24h"]
+    },
+    {
+      key: "tesouro-todos",
+      title: "Todos os Títulos",
+      badge: "Hoje",
+      icon: `<svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 22 7 12 2"></polygon><line x1="6" y1="7" x2="6" y2="18"></line><line x1="12" y1="7" x2="12" y2="18"></line><line x1="18" y1="7" x2="18" y2="18"></line><line x1="3" y1="21" x2="21" y2="21"></line></svg>`,
+      subtitle: "Todos os títulos à venda hoje, com taxas e preços oficiais",
+      filter: (a) => a.type === "Tesouro Direto",
+      defaultSort: { field: "vencimentoTs", dir: "asc" },
+      defaultCols: ["sector", "taxaCompra", "puCompra", "vencimentoTs", "taxaVenda", "puVenda"]
+    }
   ]
 };
 
-function enrichAssetRankingMetrics(asset) {
-  const live = state.liveQuotes[asset.ticker] || { price: asset.price, changePct: asset.changePct };
-  const price = live.price;
-  const change24h = live.changePct;
-  const ret1M = asset.returns?.["1M"] ?? 0;
-  const ret1A = asset.returns?.["1A"] ?? 0;
+/* DADOS REAIS DOS RANKINGS
+   Antes os rankings usavam só os ~40 ativos do catálogo com números fixos (P/L, DY, ROE, variações
+   de meses atrás). Agora: universo maior e fundamentos, variações e DY reais do Yahoo Finance
+   (via servidor de dados), atualizados a cada 12 horas. Sem servidor: valores de referência, avisando. */
+const RANKING_EXTRA_UNIVERSE = {
+  "Ações": [
+    "PETR4", "VALE3", "ITUB4", "BBDC4", "BBAS3", "B3SA3", "ABEV3", "WEGE3", "RENT3", "SUZB3", "EQTL3", "RDOR3",
+    "RADL3", "PRIO3", "GGBR4", "GOAU4", "CSNA3", "USIM5", "JBSS3", "BBSE3", "CMIG4", "SBSP3", "VIVT3", "TIMS3",
+    "LREN3", "MGLU3", "HAPV3", "RAIL3", "MOTV3", "EMBJ3", "KLBN11", "CSAN3", "VBBR3", "UGPA3", "CPFE3", "EGIE3",
+    "TAEE11", "ENGI11", "ALUP11", "SAPR11", "CSMG3", "CXSE3", "PSSA3", "BPAC11", "SANB11", "ITSA4", "BRAP4",
+    "CMIN3", "CYRE3", "MRVE3", "DIRR3", "EZTC3", "TOTS3", "LWSA3", "HYPE3", "FLRY3", "ODPV3", "SMTO3", "SLCE3",
+    "KEPL3", "POMO4", "RAPT4", "TUPY3", "LEVE3", "VULC3", "GRND3", "ALPA4", "MDIA3", "ASAI3", "BEEF3", "ABCB4",
+    "BRSR6", "CAML3", "YDUQ3", "COGN3", "IRBR3", "STBP3", "POSI3", "INTB3", "MULT3", "ALOS3", "IGTI11", "RECV3",
+    "AURE3", "NEOE3", "ISAE4", "CPLE3", "AZZA3", "ELET3", "ELET6", "BBDC3", "PETR3", "ITUB3", "VIVA3", "SIMH3"
+  ],
+  FIIs: [
+    "KNCR11", "MXRF11", "HGLG11", "XPML11", "XPLG11", "VISC11", "KNRI11", "BTLG11", "HGRU11", "KNIP11", "IRDM11",
+    "CPTS11", "RECR11", "VGHF11", "TRXF11", "HGRE11", "PVBI11", "BRCO11", "RBRF11", "TGAR11", "KNSC11", "HSML11",
+    "MALL11", "RZTR11", "VILG11", "JSRE11", "GGRC11", "ALZR11", "KNHY11", "HCTR11", "BTCI11", "MCCI11", "RBRR11"
+  ],
+  "Stocks / Internacional": [
+    "AAPL", "MSFT", "NVDA", "AMZN", "GOOGL", "META", "TSLA", "BRK-B", "JPM", "V", "MA", "JNJ", "PG", "KO", "PEP",
+    "XOM", "CVX", "WMT", "HD", "AVGO", "LLY", "UNH", "COST", "ABBV", "MRK", "NFLX", "AMD", "DIS", "O", "SGOV"
+  ],
+  BDRs: ["AAPL34", "MSFT34", "NVDC34", "AMZO34", "GOGL34", "M1TA34", "TSLA34", "BERK34", "JPMC34", "VISA34", "NFLX34", "COCA34"],
+  Criptomoedas: ["BTC", "ETH", "SOL", "XRP", "BNB", "ADA", "DOGE", "LTC", "LINK", "DOT", "AVAX", "TRX"]
+};
+const RANKING_CLASS_TYPES = { acoes: "Ações", fiis: "FIIs", stocks: "Stocks / Internacional", bdrs: "BDRs", cripto: "Criptomoedas", tesouro: "Tesouro Direto" };
+const RANKING_EXTRA_TYPE = {};
+Object.entries(RANKING_EXTRA_UNIVERSE).forEach(([type, list]) => list.forEach((t) => (RANKING_EXTRA_TYPE[t] ??= type)));
+
+const YAHOO_SECTOR_PT = {
+  "Financial Services": "Financeiro", Energy: "Petróleo, Gás e Energia", "Basic Materials": "Materiais Básicos",
+  Utilities: "Utilidade Pública", Industrials: "Bens Industriais", "Consumer Defensive": "Consumo não Cíclico",
+  "Consumer Cyclical": "Consumo Cíclico", "Communication Services": "Comunicações", Technology: "Tecnologia",
+  Healthcare: "Saúde", "Real Estate": "Imobiliário"
+};
+
+const RANKING_CACHE_KEY = "investe_ranking_cache_v1";
+const RANKING_TTL_MS = 12 * 60 * 60 * 1000;
+const rankingData = { byTicker: {}, loadingClass: {}, progress: {}, failedAt: {} };
+(function hydrateRankingCache() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(RANKING_CACHE_KEY) || "{}");
+    Object.entries(saved).forEach(([t, v]) => {
+      if (v && v.data && Date.now() - v.at < 3 * RANKING_TTL_MS) rankingData.byTicker[t] = v; // velho serve até atualizar
+    });
+  } catch (e) {}
+})();
+
+function rankingSymbolFor(ticker, type) {
+  if (type === "Criptomoedas") return `${ticker}-USD`; // o Yahoo não tem mais pares em R$; convertemos pelo dólar
+  return yahooSymbolFor(ticker, type);
+}
+
+function getRankingTickers(rClass) {
+  const type = RANKING_CLASS_TYPES[rClass];
+  const set = new Set(ASSET_CATALOG.filter((a) => a.type === type).map((a) => a.ticker));
+  (RANKING_EXTRA_UNIVERSE[type] || []).forEach((t) => set.add(t));
+  return [...set];
+}
+
+async function ensureRankingData(rClass) {
+  if (rClass === "tesouro") return fetchTesouroPrices();
+  if (!hasDataProxy() || rankingData.loadingClass[rClass]) return;
+  const type = RANKING_CLASS_TYPES[rClass];
+  const now = Date.now();
+  const pending = getRankingTickers(rClass).filter((t) => {
+    const e = rankingData.byTicker[t];
+    if (e && now - e.at < RANKING_TTL_MS) return false;
+    return !(rankingData.failedAt[t] && now - rankingData.failedAt[t] < 30 * 60 * 1000);
+  });
+  if (type === "Criptomoedas") pending.forEach((t) => getRealReturns(t, type)); // variações em R$ (AwesomeAPI)
+  if (!pending.length) return;
+
+  rankingData.loadingClass[rClass] = true;
+  rankingData.progress[rClass] = { done: 0, total: pending.length };
+  const rerender = () => {
+    if (document.getElementById("view-ranking-detail")?.classList.contains("active")) renderRankingDetailView();
+    if (document.getElementById("view-rankings")?.classList.contains("active")) renderRankingsDataStatus();
+  };
+  rerender();
+  try {
+    const batches = [];
+    for (let i = 0; i < pending.length; i += 10) batches.push(pending.slice(i, i + 10));
+    // 2 lotes por vez: rápido sem sobrecarregar o servidor
+    const runBatch = async (batch) => {
+      const symOf = {};
+      batch.forEach((t) => (symOf[rankingSymbolFor(t, type)] = t));
+      const json = await proxyFetch("/fundamentals", { symbols: Object.keys(symOf).join(",") }, 30000);
+      Object.entries(symOf).forEach(([sym, t]) => {
+        const data = json?.results?.[sym];
+        if (data && data.price > 0) rankingData.byTicker[t] = { at: Date.now(), data };
+        else rankingData.failedAt[t] = Date.now();
+      });
+      rankingData.progress[rClass].done += batch.length;
+      rerender();
+    };
+    for (let i = 0; i < batches.length; i += 2) {
+      await Promise.all(batches.slice(i, i + 2).map(runBatch));
+    }
+    const toSave = {};
+    Object.entries(rankingData.byTicker).forEach(([t, v]) => (toSave[t] = v));
+    safeLocalSet(RANKING_CACHE_KEY, JSON.stringify(toSave));
+  } finally {
+    rankingData.loadingClass[rClass] = false;
+    rerender();
+  }
+}
+
+// Ativo da lista ampliada que não está no catálogo: monta a ficha com os dados reais carregados
+function buildRankingExtraAsset(ticker) {
+  const type = RANKING_EXTRA_TYPE[ticker];
+  const f = rankingData.byTicker[ticker]?.data;
+  if (!type || !f) return null;
+  return {
+    ticker, name: f.name || ticker, type,
+    sector: type === "FIIs" ? "FII" : type === "Criptomoedas" ? "Criptomoeda" : YAHOO_SECTOR_PT[f.sector] || f.sector || "—",
+    price: f.price, changePct: f.changePct || 0, color: "#23262f", badge: ticker.replace(/\d+$/, "").slice(0, 4),
+    popularityRank: null, returns: {}
+  };
+}
+
+function renderRankingsDataStatus() {
+  const el = document.getElementById("rankings-data-status");
+  if (el) el.textContent = getRankingStatusText(state.rankingClass);
+}
+
+function getRankingStatusText(rClass) {
+  if (rClass === "tesouro") {
+    if (!hasDataProxy()) return "Preços oficiais do Tesouro precisam do servidor de dados (veja o LEIA-ME). Mostrando referência.";
+    if (!tesouroState.dataBase) return "Carregando preços e taxas oficiais do Tesouro Direto…";
+    return `Preços e taxas oficiais do Tesouro Direto de ${tesouroState.dataBase.split("-").reverse().join("/")} (Tesouro Transparente).`;
+  }
+  if (!hasDataProxy()) return "Sem o servidor de dados: valores de referência do catálogo, que podem estar desatualizados.";
+  const prog = rankingData.progress[rClass];
+  if (rankingData.loadingClass[rClass] && prog) return `Carregando dados reais… ${prog.done} de ${prog.total} ativos.`;
+  const ats = getRankingTickers(rClass).map((t) => rankingData.byTicker[t]?.at).filter(Boolean);
+  if (!ats.length) return "Não foi possível carregar os dados reais agora. Mostrando valores de referência.";
+  const d = new Date(Math.min(...ats));
+  return `Dados reais (Yahoo Finance) atualizados em ${d.toLocaleDateString("pt-BR")} às ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`;
+}
+
+function enrichAssetRankingMetrics(baseAsset) {
+  // Mescla os dados reais (quando carregados) por cima do catálogo
+  const f = rankingData.byTicker[baseAsset.ticker]?.data;
+  const isCrypto = baseAsset.type === "Criptomoedas";
+  const fx = isCrypto ? state.dollar.price || 0 : 1; // cripto vem em US$ do Yahoo
+  const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  const asset = { ...baseAsset, isRealData: !!f };
+  if (f) {
+    asset.price = f.price * fx;
+    asset.changePct = f.changePct ?? asset.changePct;
+    asset.quoteCurrency = isCrypto ? "BRL" : f.currency;
+    asset.finCurrency = f.financialCurrency || f.currency;
+    asset.marketCapB = num(f.marketCap) !== null ? (f.marketCap * fx) / 1e9 : null;
+    if (!isCrypto) {
+      asset.pl = num(f.pl);
+      asset.pvp = num(f.pvp);
+      asset.roe = num(f.roe);
+      asset.netMargin = num(f.netMargin);
+      asset.revenueB = num(f.revenue) !== null ? f.revenue / 1e9 : null;
+      asset.netProfitB = num(f.netProfit) !== null ? f.netProfit / 1e9 : null;
+      asset.cashB = num(f.cash) !== null ? f.cash / 1e9 : null;
+      asset.lpa = num(f.eps);
+      asset.vpa = num(f.bvps);
+      asset.dy = num(f.dy) ?? 0;
+      asset.div12m = num(f.div12m);
+      asset.neverLostMoney = f.neverLostMoney === true;
+      asset.profitGrowth5y = num(f.profitGrowth);
+      asset.revGrowth5y = num(f.revGrowth);
+      // Dado incoerente do Yahoo (ex.: P/L 0,00 com LPA gigante) não entra em P/L nem em Graham
+      if (asset.pl !== null && asset.pl < 1) {
+        asset.pl = null;
+        asset.lpa = null;
+      }
+      // Units (ex.: BPAC11 = 1 ON + 2 PN): o Yahoo divide lucro e patrimônio por ação, não por unit.
+      // Pela empresa inteira não tem erro: P/L = valor de mercado ÷ lucro; P/VP = valor de mercado ÷ patrimônio.
+      if (asset.type === "Ações" && /11$/.test(asset.ticker) && f.marketCap > 0 && f.netProfit) {
+        asset.pl = f.netProfit > 0 ? f.marketCap / f.netProfit : null;
+        const equity = f.roe ? f.netProfit / (f.roe / 100) : null;
+        asset.pvp = equity > 0 ? f.marketCap / equity : null;
+        asset.lpa = null; // Graham passa a usar preço ÷ P/L e preço ÷ P/VP (por unit)
+        asset.vpa = null;
+      }
+    }
+    asset.returns = { "1M": num(f.returns?.["1M"]), "1A": num(f.returns?.["1A"]) };
+  }
+  if (isCrypto) {
+    const rr = realReturnsCache[asset.ticker];
+    if (rr?.status === "ok" && rr.data?.padrao) asset.returns = { "1M": rr.data.padrao["1M"] ?? null, "1A": rr.data.padrao["1A"] ?? null };
+  }
+  if (asset.tesouro) {
+    Object.assign(asset, {
+      tesouroTipo: asset.tesouro.tipo,
+      taxaCompra: asset.tesouro.taxaCompra,
+      taxaVenda: asset.tesouro.taxaVenda,
+      puCompra: asset.tesouro.puCompra,
+      puVenda: asset.tesouro.puVenda,
+      vencimento: asset.tesouro.vencimento,
+      vencimentoTs: new Date(`${asset.tesouro.vencimento}T00:00:00`).getTime()
+    });
+  }
+
+  const live = state.liveQuotes[asset.ticker];
+  const price = live && live.price > 0 ? live.price : asset.price;
+  const change24h = live && live.price > 0 ? live.changePct : asset.changePct;
+  const ret1M = asset.returns?.["1M"] ?? null;
+  const ret1A = asset.returns?.["1A"] ?? null;
 
   // Cálculo Graham: VI = sqrt(22.5 * LPA * VPA)
   const lpa = asset.lpa || (asset.pl > 0 ? price / asset.pl : 0);
@@ -4406,8 +4924,9 @@ function enrichAssetRankingMetrics(asset) {
   const grahamPrice = lpa > 0 && vpa > 0 ? Math.sqrt(22.5 * lpa * vpa) : 0;
   const grahamUpside = grahamPrice > 0 ? ((grahamPrice - price) / price) * 100 : null;
 
-  // Cálculo Bazin: Preço Teto = Dividendo Anual por Ação / 0.06
-  const annualDiv = price * ((asset.dy || 0) / 100);
+  // Cálculo Bazin: Preço Teto = Dividendo Anual por Ação / 0.06 (dividendos reais pagos em 12 meses)
+  const annualDiv = asset.div12m > 0 ? asset.div12m : price * ((asset.dy || 0) / 100);
+  if (f && price > 0 && asset.div12m != null) asset.dy = (asset.div12m / price) * 100;
   const bazinPrice = annualDiv > 0 ? annualDiv / 0.06 : 0;
   const bazinUpside = bazinPrice > 0 ? ((bazinPrice - price) / price) * 100 : null;
 
@@ -4456,6 +4975,9 @@ function renderRankingsHubView() {
   if (!grid) return;
 
   const cards = RANKING_CATEGORIES_BY_CLASS[state.rankingClass] || RANKING_CATEGORIES_BY_CLASS.acoes;
+  // Já começa a buscar os dados reais da classe enquanto a pessoa escolhe o ranking
+  ensureRankingData(state.rankingClass);
+  renderRankingsDataStatus();
   grid.innerHTML = cards
     .map(
       (item) => `
@@ -4499,7 +5021,20 @@ function renderRankingDetailView() {
   document.getElementById("ranking-detail-title").textContent = fullTitle;
   document.getElementById("ranking-detail-subtitle").textContent = def.subtitle;
 
-  const enrichedCatalog = ASSET_CATALOG.map(enrichAssetRankingMetrics).filter(def.filter);
+  const rClass = Object.keys(RANKING_CATEGORIES_BY_CLASS).find((c) => RANKING_CATEGORIES_BY_CLASS[c].includes(def)) || "acoes";
+  ensureRankingData(rClass);
+  const statusEl = document.getElementById("ranking-detail-status");
+  if (statusEl) statusEl.textContent = getRankingStatusText(rClass);
+
+  // Universo: catálogo + lista ampliada (só os que já têm dados reais carregados)
+  const catalogTickers = new Set(ASSET_CATALOG.map((a) => a.ticker));
+  const extras = Object.keys(RANKING_EXTRA_TYPE)
+    .filter((t) => !catalogTickers.has(t))
+    .map(buildRankingExtraAsset)
+    .filter(Boolean);
+  const enrichedCatalog = [...ASSET_CATALOG.filter((a) => !a.tesouroInactive), ...extras]
+    .map(enrichAssetRankingMetrics)
+    .filter(def.filter);
 
   // Popular seletor de setores dinamicamente
   const sectorSel = document.getElementById("ranking-sector-select");
@@ -4507,13 +5042,14 @@ function renderRankingDetailView() {
     const sectors = [...new Set(enrichedCatalog.map((a) => a.sector).filter(Boolean))].sort();
     sectorSel.innerHTML =
       `<option value="TODOS">Todos os setores</option>` +
-      sectors.map((s) => `<option value="${s}" ${s === state.rankingSectorFilter ? "selected" : ""}>${s}</option>`).join("");
+      sectors.map((s) => `<option value="${escapeHtml(s)}" ${s === state.rankingSectorFilter ? "selected" : ""}>${escapeHtml(s)}</option>`).join("");
   }
 
   // Popular chips de colunas visíveis no drawer
   const chipsContainer = document.getElementById("ranking-columns-chips");
   if (chipsContainer) {
     chipsContainer.innerHTML = Object.entries(RANKING_COLUMNS_DEF)
+      .filter(([colKey]) => (rClass === "tesouro" ? TESOURO_RANK_COLS.includes(colKey) : !TESOURO_RANK_COLS.includes(colKey) || colKey === "sector" || colKey === "change24h"))
       .map(([colKey, colMeta]) => {
         const isActive = state.rankingVisibleCols.includes(colKey);
         return `<button type="button" class="col-toggle-chip ${isActive ? "active" : ""}" data-toggle-rcol="${colKey}">${colMeta.label}</button>`;
@@ -5263,7 +5799,10 @@ function initEventListeners() {
     const q = tickerInput.value.trim().toUpperCase();
     const assetType = document.getElementById("asset-type").value;
     const matches = ASSET_CATALOG.filter(
-      (a) => (!q || a.ticker.includes(q) || a.name.toUpperCase().includes(q)) && (!assetType || a.type === assetType || q.length > 0)
+      (a) =>
+        !a.tesouroInactive &&
+        (!q || a.ticker.includes(q) || a.name.toUpperCase().includes(q)) &&
+        (!assetType || a.type === assetType || q.length > 0)
     ).slice(0, 6);
 
     if (matches.length === 0 || !q) {
@@ -5844,12 +6383,17 @@ async function fetchIndicesFromBrapi(keys) {
     if (s) symToKey[s.toUpperCase()] = k;
   });
   const symbols = Object.keys(symToKey);
-  if (!symbols.length) return done;
+  // Com o servidor de dados os índices vêm do Yahoo (1 ano completo); a brapi fica como reserva
+  if (!symbols.length || hasDataProxy()) return done;
   const keyOf = (sym) => symToKey[String(sym || "").toUpperCase()] || symToKey[String(sym || "").toUpperCase().replace(/\.SA$/, "")];
-  const joined = symbols.map(encodeURIComponent).join(",");
 
-  const daily = await brapiFetch(`/quote/${joined}`, { range: "1y", interval: "1d" }, 15000);
-  for (const r of daily?.results || []) {
+  // brapi grátis: um índice por requisição e no máximo 3 meses de histórico
+  const dailyResults = [];
+  for (const s of symbols) {
+    const j = await brapiFetch(`/quote/${encodeURIComponent(s)}`, { range: "3mo", interval: "1d" }, 10000);
+    if (j?.results?.[0]) dailyResults.push(j.results[0]);
+  }
+  for (const r of dailyResults) {
     const k = keyOf(r.symbol);
     const item = MARKET_INDICES_CATALOG[k];
     if (!item || !(r.regularMarketPrice > 0)) continue;
@@ -5870,25 +6414,17 @@ async function fetchIndicesFromBrapi(keys) {
     if (closes.length >= 5) {
       item.series["7D"] = closes.slice(-7);
       item.series["1M"] = closes.slice(-22);
-      const monthly = closes.filter((_, i) => i % 21 === 0);
-      if (monthly[monthly.length - 1] !== closes[closes.length - 1]) monthly.push(closes[closes.length - 1]);
-      item.series["12M"] = monthly;
+      // 12M só com 1 ano de histórico (a brapi grátis dá 3 meses: aí o gráfico de 12M fica com a referência)
+      if (closes.length >= 200) {
+        const monthly = closes.filter((_, i) => i % 21 === 0);
+        if (monthly[monthly.length - 1] !== closes[closes.length - 1]) monthly.push(closes[closes.length - 1]);
+        item.series["12M"] = monthly;
+      }
     }
     done.add(k);
   }
 
-  if (done.size) {
-    const intraday = await brapiFetch(`/quote/${joined}`, { range: "1d", interval: "15m" }, 15000);
-    for (const r of intraday?.results || []) {
-      const item = MARKET_INDICES_CATALOG[keyOf(r.symbol)];
-      if (!item) continue;
-      const bars = (r.historicalDataPrice || []).filter((h) => h.close > 0).sort((a, b) => a.date - b.date);
-      if (bars.length >= 2) {
-        item.series["1D"] = bars.map((h) => h.close);
-        if (!(item.open > 0) && bars[0].open > 0) item.open = bars[0].open;
-      }
-    }
-  }
+  // (intradiário de 15 min é pago na brapi: o gráfico "1D" só fica real com o servidor de dados)
   return done;
 }
 
