@@ -373,7 +373,7 @@
                 <div class="dark-kpi-content">
                   <div class="dark-kpi-two-cols" style="margin-top: 0;">
                     <div>
-                      <span class="dark-kpi-lbl">Proventos recebidos (12M)</span>
+                      <span id="kpi-proventos-12m-label" class="dark-kpi-lbl">Proventos recebidos (12M)</span>
                       <strong id="kpi-proventos-12m" class="dark-kpi-big green sensitive-val">R$ 0,00</strong>
                     </div>
                     <div>
@@ -459,6 +459,7 @@
             <div class="evo-legend-row">
               <span class="evo-legend-item"><i class="evo-dot invested"></i> Valor investido</span>
               <span class="evo-legend-item"><i class="evo-dot gain"></i> Ganho de Capital</span>
+              <span class="evo-legend-item"><i class="evo-dot" style="background: var(--red); opacity: 0.35;"></i> Perda de Capital</span>
             </div>
 
             <div class="chart-wrap-md">
@@ -502,11 +503,15 @@
         <div id="tab-proventos" class="tab-pane">
           <div class="card">
             <div class="card-row-between">
-              <h3 class="section-subtitle">Proventos Estimados (12M) & Recebidos</h3>
+              <h3 class="section-subtitle">Proventos Recebidos & Previstos</h3>
               <span id="total-proventos" class="badge-green sensitive-val">R$ 0,00</span>
             </div>
             <div class="chart-wrap-sm">
               <canvas id="chart-proventos"></canvas>
+            </div>
+            <div class="evo-legend-row" style="margin: 8px 0 4px;">
+              <span class="evo-legend-item"><i class="evo-dot" style="background: var(--green);"></i> Recebido</span>
+              <span class="evo-legend-item"><i class="evo-dot gain"></i> Previsto</span>
             </div>
             <div id="proventos-list" class="simple-list">
               <p class="empty-state">Nenhum provento estimado para os ativos atuais.</p>
@@ -520,6 +525,7 @@
             <div class="chart-wrap-md">
               <canvas id="chart-rentabilidade"></canvas>
             </div>
+            <p id="rent-period-caption" class="muted-sub" style="margin-top: 10px; line-height: 1.5;"></p>
           </div>
         </div>
 
