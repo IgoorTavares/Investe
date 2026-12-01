@@ -1625,6 +1625,8 @@ function refreshLiveQuotes(showFeedback = false) {
 async function runLiveQuotesRefresh(showFeedback = false) {
   const btn = document.getElementById("btn-refresh-quotes");
   if (btn) btn.classList.add("spinning");
+  const quotesBefore = { ...state.liveQuotes };
+  let gotNewQuotes = false;
 
   try {
     const positions = getConsolidatedPositions().filter((p) => yahooSymbolFor(p.ticker, p.type) !== null);
@@ -1636,6 +1638,7 @@ async function runLiveQuotesRefresh(showFeedback = false) {
       if (!typeOf[tk]) typeOf[tk] = getAssetInfo(tk).type;
     });
     const allTickers = Object.keys(typeOf).filter((t) => yahooSymbolFor(t, typeOf[t]) !== null);
+    allTickers.forEach((t) => quotesAttempted.add(t));
     const cryptoTickers = allTickers.filter((t) => typeOf[t] === "Criptomoedas");
     const brapiTickers = allTickers.filter((t) => canUseBrapi(typeOf[t]));
 
@@ -1654,13 +1657,92 @@ async function runLiveQuotesRefresh(showFeedback = false) {
       })()
     ]);
 
+    // Só marca como "atualizado" se chegou cotação nova (sem internet, mantém a última e tenta de novo em 2 min)
+    gotNewQuotes = Object.keys(state.liveQuotes).some((k) => state.liveQuotes[k] !== quotesBefore[k]);
+    if (gotNewQuotes) saveQuotesSnapshot();
     renderAll();
     renderInsightsHub();
     evaluateInsightsPushTriggers();
-    if (showFeedback) showToast("Cotações e taxas atualizadas!");
+    if (showFeedback) showToast(gotNewQuotes ? "Cotações e taxas atualizadas!" : "Sem conexão: mantendo a última atualização.");
   } finally {
     if (btn) btn.classList.remove("spinning");
+    scheduleNextQuotesRefresh(gotNewQuotes ? 0 : 2 * 60 * 1000);
   }
+}
+
+/* ÚLTIMA ATUALIZAÇÃO "TRAVADA" + ATUALIZAÇÃO AUTOMÁTICA A CADA 15 MINUTOS
+   Antes, ao abrir, o app mostrava os preços fixos do catálogo (ex.: carteira -2,85%) até as cotações
+   chegarem (+1,49%). Agora guarda a última atualização real e abre com ela; a próxima vem sozinha
+   15 minutos depois da anterior (ou na hora, se já passou disso), sem trocar por números de referência. */
+const QUOTES_SNAPSHOT_KEY = "investe_quotes_snapshot_v1";
+const QUOTES_REFRESH_MS = 15 * 60 * 1000;
+let lastQuotesRefreshAt = 0;
+const quotesAttempted = new Set();
+let nextQuotesRefreshTimer = null;
+
+function saveQuotesSnapshot() {
+  lastQuotesRefreshAt = Date.now();
+  const indices = {};
+  Object.entries(MARKET_INDICES_CATALOG).forEach(([k, it]) => {
+    if (it.isLive) {
+      indices[k] = { points: it.points, prevClose: it.prevClose, changePct: it.changePct, open: it.open, high: it.high, low: it.low, series: it.series };
+    }
+  });
+  safeLocalSet(
+    QUOTES_SNAPSHOT_KEY,
+    JSON.stringify({ at: lastQuotesRefreshAt, liveQuotes: state.liveQuotes, dollar: state.dollar, macro: state.macro, indices })
+  );
+  renderQuotesUpdatedLabel();
+}
+
+function hydrateQuotesSnapshot() {
+  try {
+    const snap = JSON.parse(localStorage.getItem(QUOTES_SNAPSHOT_KEY) || "null");
+    if (!snap || !snap.at || Date.now() - snap.at > 7 * 24 * 60 * 60 * 1000) return;
+    lastQuotesRefreshAt = snap.at;
+    state.liveQuotes = { ...(snap.liveQuotes || {}), ...state.liveQuotes };
+    if (snap.dollar?.price > 0) state.dollar = { ...state.dollar, ...snap.dollar };
+    if (snap.macro) state.macro = { ...state.macro, ...snap.macro };
+    Object.entries(snap.indices || {}).forEach(([k, v]) => {
+      const it = MARKET_INDICES_CATALOG[k];
+      if (it && v?.points > 0) Object.assign(it, v, { isLive: true });
+    });
+  } catch (e) {
+    // snapshot corrompido: segue com a atualização normal
+  }
+}
+
+function renderQuotesUpdatedLabel() {
+  const label = document.getElementById("refresh-quotes-label");
+  if (!label || !lastQuotesRefreshAt) return;
+  const d = new Date(lastQuotesRefreshAt);
+  const sameDay = localISODate(d) === localISODate();
+  const time = d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+  label.textContent = sameDay ? `Atualizado às ${time}` : `Atualizado ${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} ${time}`;
+  label.parentElement?.setAttribute("title", "Atualizar cotações agora");
+}
+
+// Agenda a próxima atualização para 15 min depois da última (com o app aberto e visível)
+function scheduleNextQuotesRefresh(minWaitMs = 0) {
+  clearTimeout(nextQuotesRefreshTimer);
+  const wait = Math.max(60 * 1000, minWaitMs, (lastQuotesRefreshAt || 0) + QUOTES_REFRESH_MS - Date.now());
+  nextQuotesRefreshTimer = setTimeout(() => {
+    if (document.visibilityState === "visible" && state.user?.uid) refreshLiveQuotes(false);
+    else scheduleNextQuotesRefresh();
+  }, wait);
+}
+
+// Só busca de novo se a última atualização passou de 15 min ou se algum ativo da carteira ainda não tem cotação
+function refreshQuotesIfStale() {
+  const stale = Date.now() - lastQuotesRefreshAt >= QUOTES_REFRESH_MS;
+  // (ativo que já foi tentado e não tem cotação em fonte nenhuma não força nova busca a cada abertura)
+  const missing = getConsolidatedPositions().some(
+    (p) => yahooSymbolFor(p.ticker, p.type) !== null && !(state.liveQuotes[p.ticker]?.price > 0) && !quotesAttempted.has(p.ticker)
+  );
+  if (stale || missing) return refreshLiveQuotes(false);
+  renderQuotesUpdatedLabel();
+  scheduleNextQuotesRefresh();
+  return Promise.resolve();
 }
 
 function getStorageKey(suffix) {
@@ -1888,6 +1970,7 @@ function subscribePortfolioTransactions() {
       safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
       scheduleRenderAll();
       if (localOnly.length && !snap.metadata.fromCache) syncLocalOnlyTransactions(uid, pid, localOnly);
+      refreshQuotesIfStale(); // ativo novo vindo da nuvem (outro aparelho) já ganha cotação
     },
     (err) => {
       console.error("Erro ao sincronizar lançamentos:", err);
@@ -2451,7 +2534,7 @@ async function selectPortfolio(pid) {
   }
   await loadPortfolioTransactions();
   renderAll();
-  refreshLiveQuotes(false);
+  refreshQuotesIfStale(); // só busca o que falta (a última atualização continua valendo)
 }
 
 window.__selectPortfolio = selectPortfolio;
@@ -5901,7 +5984,7 @@ function initEventListeners() {
 
     closeAddAssetModal();
     showToast(`${state.operationType === "compra" ? "Compra" : "Venda"} de ${ticker} registrada!`);
-    refreshLiveQuotes(false);
+    refreshQuotesIfStale(); // busca a cotação do ativo novo se ainda não tiver
   });
 
   document.getElementById("btn-save-metas").addEventListener("click", async () => {
@@ -5991,31 +6074,24 @@ let lastVisibleRefresh = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || !state.user?.uid) return;
   if (firebaseReady && db && !unsubscribeUserDoc) loadUserData();
-  if (Date.now() - lastVisibleRefresh > 60000) {
-    lastVisibleRefresh = Date.now();
-    refreshLiveQuotes(false);
-  }
+  // Ao voltar para o app: mantém a última atualização; só busca se ela tem mais de 15 min
+  lastVisibleRefresh = Date.now();
+  refreshQuotesIfStale();
 });
-
-// Atualização automática das cotações a cada 5 minutos enquanto o app está aberto e visível
-setInterval(() => {
-  if (document.visibilityState === "visible" && state.user?.uid) {
-    lastVisibleRefresh = Date.now();
-    refreshLiveQuotes(false);
-  }
-}, 5 * 60 * 1000);
+// (a atualização automática a cada 15 min fica em scheduleNextQuotesRefresh)
 
 async function bootApp() {
   loadInsightsPreferences();
   initEventListeners();
   initInsightsEngine();
+  hydrateQuotesSnapshot(); // abre com a última atualização real (antes: preços fixos do catálogo)
   hydrateCachedSessionInstant();
+  renderQuotesUpdatedLabel();
   renderNewsAndSearch();
   if (state.user?.uid) {
-    // Sessão em cache: já busca cotações enquanto o login confirma (e no modo sem Firebase,
-    // que antes nunca atualizava as cotações ao abrir)
+    // Sessão em cache: atualiza se a última atualização tem mais de 15 min (ou falta algum ativo)
     lastVisibleRefresh = Date.now();
-    refreshLiveQuotes(false);
+    refreshQuotesIfStale();
   } else {
     fetchMacroRates();
     fetchMarketIndicesData();
@@ -6053,7 +6129,7 @@ async function bootApp() {
         document.getElementById("app-shell").classList.remove("hidden");
         await loadUserData();
         lastVisibleRefresh = Date.now();
-        await refreshLiveQuotes(false);
+        await refreshQuotesIfStale();
       } else {
         stopCloudListeners();
         state.user = null;

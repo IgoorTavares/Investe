@@ -184,7 +184,21 @@ html.is-authenticated #app-shell {
   width: 100%;
   max-width: 960px;
   margin: 0 auto;
-  padding: 14px 16px 96px;
+  /* iPhone (barra de status translúcida): o topo começa abaixo do relógio/bateria */
+  padding: calc(env(safe-area-inset-top, 0px) + 14px) 16px 96px;
+}
+
+/* Faixa fixa atrás da barra de status: ao rolar, o conteúdo não passa por baixo do relógio */
+.app-shell::before {
+  content: "";
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top, 0px);
+  background: var(--bg);
+  z-index: 900;
+  pointer-events: none;
 }
 
 .topbar {
@@ -2141,7 +2155,7 @@ body.menu-surface-white {
   }
 
   .main-content {
-    padding: 24px 32px 48px;
+    padding: calc(env(safe-area-inset-top, 0px) + 24px) 32px 48px;
   }
 
   .menu-clean-view {
