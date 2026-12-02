@@ -144,7 +144,7 @@ function brapiFetch(path, params = {}, timeoutMs = 8000) {
    da brapi só aceita 1 ativo por consulta, histórico de até 3 meses e não dá proventos/fundamentos.
    Com o endereço do Worker aqui, rankings, proventos, histórico longo e Tesouro passam a ser reais.
    Vazio = o app continua funcionando só com a brapi grátis e os valores de referência. */
-const DATA_PROXY_URL = "";
+const DATA_PROXY_URL = "https://investe-dados.tavaresigor904.workers.dev";
 const dataProxyBase = (() => {
   let url = DATA_PROXY_URL;
   try {
