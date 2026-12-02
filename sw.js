@@ -1,5 +1,5 @@
 // Troque a versão a cada publicação para os aparelhos baixarem os arquivos novos
-const CACHE_NAME = 'investe-v34-tesouro-correcao';
+const CACHE_NAME = 'investe-v35-noticias-carteira';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase-config.js', './manifest.json', './favicon.ico', './icons/favicon-16x16.png', './icons/favicon-32x32.png', './icons/apple-touch-icon.png', './icons/icon-192x192.png', './icons/icon-512x512.png'];
 
 // Bibliotecas externas que o app precisa para abrir (Firebase SDK, Chart.js, fonte Inter).
@@ -113,6 +113,15 @@ self.addEventListener('push', (event) => {
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const targetUrl = event.notification?.data?.url || './index.html#insights';
+  // Notícia: abre a matéria no navegador (link de outro site)
+  let external = false;
+  try {
+    external = new URL(targetUrl, self.location.href).origin !== self.location.origin;
+  } catch (err) {}
+  if (external) {
+    event.waitUntil(clients.openWindow ? clients.openWindow(targetUrl) : Promise.resolve());
+    return;
+  }
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {

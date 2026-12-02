@@ -246,7 +246,7 @@ const ASSET_CATALOG = [
     returns: { "1M": 2.05, "3M": 6.95, "1A": 24.10, "2A": 48.20, "5A": 86.90, "10A": 268.00 }
   },
   {
-    ticker: "VIVT3", name: "Telefônica Brasil ON", type: "Ações", sector: "Telecomunicações",
+    ticker: "VIVT3", name: "Telefônica Brasil ON", type: "Ações", sector: "Comunicações",
     price: 34.90, changePct: 0.28, marketCapB: 112.60, pl: 15.71, dy: 3.47, pvp: 1.69, roe: 10.76,
     netMargin: 11.40, revenueB: 54.8, netProfitB: 6.2, cashB: 5.4, profitGrowth5y: 8.9, revGrowth5y: 6.4,
     lpa: 2.22, vpa: 20.65, neverLostMoney: true, popularityRank: 11, color: "#6b21a8", badge: "vivo",
@@ -643,6 +643,7 @@ const state = {
     marketClose: true,
     assetVariation: true,
     dividends: true,
+    assetNews: true,
     buyOrSell: true,
     indexAlerts: {
       IBOV: true,
@@ -705,6 +706,8 @@ const fmtPct = (val) => {
 
 // Quantidade sem "lixo" de ponto flutuante (ex.: 0.30000000000000004 → 0,3)
 const fmtQty = (val) => Number(val || 0).toLocaleString("pt-BR", { maximumFractionDigits: 8 });
+// "1 cota" / "7 cotas" (antes saía "1 cotas")
+const fmtCotas = (val) => `${fmtQty(val)} ${Number(val) === 1 ? "cota" : "cotas"}`;
 
 // Formata o preço do ativo na moeda em que ele é cotado (US$ para stocks, R$ para o resto)
 const fmtAssetPrice = (val, type) => (isUsdType(type) ? fmtCurrency(val, "USD") : fmtBRL(val));
@@ -3143,7 +3146,7 @@ function renderAssetDetailView() {
       const varCls = enriched.profit >= 0 ? "var-up" : "var-down";
       posCard.innerHTML = `
         <h3 class="section-subtitle">Sua Posição em ${safeTicker}</h3>
-        <div class="position-row"><div class="pos-left"><span>Quantidade</span></div><div class="pos-right"><span>${fmtQty(enriched.qty)} cotas</span></div></div>
+        <div class="position-row"><div class="pos-left"><span>Quantidade</span></div><div class="pos-right"><span>${fmtCotas(enriched.qty)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Preço Médio</span></div><div class="pos-right"><span>${fmtAssetPrice(enriched.avgPrice, assetType)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Valor Aplicado</span></div><div class="pos-right"><span class="sensitive-val">${fmtBRL(enriched.totalCost)}</span></div></div>
         <div class="position-row"><div class="pos-left"><span>Saldo Atual</span></div><div class="pos-right"><span class="sensitive-val">${fmtBRL(enriched.currentTotal)}</span></div></div>
@@ -3663,7 +3666,7 @@ function renderSummaryAndPositions() {
               <div class="position-row">
                 <div class="pos-left">
                   <strong>${escapeHtml(ev.ticker)}</strong>
-                  <span>${escapeHtml(ev.kind)} • pago em ${fmtShortDateBR(ev.dataPgto)} • ${fmtQty(ev.qty)} cotas</span>
+                  <span>${escapeHtml(ev.kind)} • pago em ${fmtShortDateBR(ev.dataPgto)} • ${fmtCotas(ev.qty)}</span>
                 </div>
                 <div class="pos-right">
                   <strong class="var-up sensitive-val">${fmtBRL(ev.amountBRL)}</strong>
@@ -3683,7 +3686,7 @@ function renderSummaryAndPositions() {
               <div class="position-row">
                 <div class="pos-left">
                   <strong>${escapeHtml(ev.ticker)}</strong>
-                  <span>${escapeHtml(ev.kind)} • paga em ${fmtShortDateBR(ev.dataPgto)} • ${fmtQty(ev.qty)} cotas${ev.confirmed ? "" : ` • Data Com ${fmtShortDateBR(ev.dataCom)}`}</span>
+                  <span>${escapeHtml(ev.kind)} • paga em ${fmtShortDateBR(ev.dataPgto)} • ${fmtCotas(ev.qty)}${ev.confirmed ? "" : ` • Data Com ${fmtShortDateBR(ev.dataCom)}`}</span>
                 </div>
                 <div class="pos-right">
                   <strong class="sensitive-val">${fmtBRL(ev.amountBRL)}</strong>
@@ -5086,7 +5089,8 @@ const RANKING_EXTRA_TYPE = {};
 Object.entries(RANKING_EXTRA_UNIVERSE).forEach(([type, list]) => list.forEach((t) => (RANKING_EXTRA_TYPE[t] ??= type)));
 
 const YAHOO_SECTOR_PT = {
-  "Financial Services": "Financeiro", Energy: "Petróleo, Gás e Energia", "Basic Materials": "Materiais Básicos",
+  // Mesmos nomes do catálogo (antes "Energy" virava um setor a mais e o filtro mostrava dois de petróleo)
+  "Financial Services": "Financeiro", Energy: "Petróleo, Gás e Biocombustíveis", "Basic Materials": "Materiais Básicos",
   Utilities: "Utilidade Pública", Industrials: "Bens Industriais", "Consumer Defensive": "Consumo não Cíclico",
   "Consumer Cyclical": "Consumo Cíclico", "Communication Services": "Comunicações", Technology: "Tecnologia",
   Healthcare: "Saúde", "Real Estate": "Imobiliário"
@@ -6363,7 +6367,7 @@ document.addEventListener("visibilitychange", () => {
 // (a atualização automática a cada 15 min fica em scheduleNextQuotesRefresh)
 
 // Versão do app.js em uso (mostrada no fim do Menu) — trocar junto com o CACHE_NAME do sw.js
-const APP_VERSION = "v34 · correção do Tesouro";
+const APP_VERSION = "v35 · notícias da carteira";
 
 async function bootApp() {
   const versionEl = document.getElementById("app-version-label");
@@ -6492,7 +6496,7 @@ const MARKET_INDICES_CATALOG = {
     name: "Índice de Dividendos",
     region: "BR",
     countryLabel: "Brasil",
-    yahooSymbol: "DIVO11.SA",
+    yahooSymbol: "IDIV.SA",
     points: 10842,
     changePct: 0.44,
     open: 10795,
@@ -6512,7 +6516,7 @@ const MARKET_INDICES_CATALOG = {
     name: "Índice Small Caps",
     region: "BR",
     countryLabel: "Brasil",
-    yahooSymbol: "SMAL11.SA",
+    yahooSymbol: "SMLL.SA",
     points: 2318,
     changePct: -0.32,
     open: 2325,
@@ -6532,7 +6536,7 @@ const MARKET_INDICES_CATALOG = {
     name: "Índice Brasil 100",
     region: "BR",
     countryLabel: "Brasil",
-    yahooSymbol: "BRAX11.SA",
+    yahooSymbol: "IBXX.SA",
     points: 74910,
     changePct: 0.19,
     open: 74768,
@@ -10770,6 +10774,7 @@ function syncInsightsTogglesUI() {
     ["toggle-ins-market-close", "marketClose"],
     ["toggle-ins-asset-variation", "assetVariation"],
     ["toggle-ins-dividends", "dividends"],
+    ["toggle-ins-asset-news", "assetNews"],
     ["toggle-ins-buy-sell", "buyOrSell"]
   ];
   for (const [id, prefKey] of map) {
@@ -10824,7 +10829,7 @@ async function requestMobilePushPermission() {
   }
 }
 
-async function sendNativeMobileNotification(title, body, tag = "investe-alert") {
+async function sendNativeMobileNotification(title, body, tag = "investe-alert", url = "./index.html#insights") {
   try {
     if ("Notification" in window && Notification.permission === "granted") {
       if ("serviceWorker" in navigator) {
@@ -10837,7 +10842,7 @@ async function sendNativeMobileNotification(title, body, tag = "investe-alert") 
             tag,
             renotify: true,
             vibrate: [180, 90, 180],
-            data: { url: "./index.html#insights" }
+            data: { url } // notícia: toque abre a matéria
           });
           return;
         }
@@ -11013,25 +11018,42 @@ function evaluateInsightsPushTriggers() {
     }
   }
 
-  // 4) Proventos pagos hoje
-  if (state.insightsPrefs.dividends && positions.length > 0) {
-    for (const pos of positions) {
-      const paidEvents = getDividendEvents().filter((ev) => ev.ticker === pos.ticker && ev.dataPgto === todayISO);
-      for (const ev of paidEvents) {
-        const divKey = `${ev.ticker}-${ev.dataPgto}-${ev.kind}`;
-        if (!state.lastNotifiedState.dividendsPaidKeys[divKey]) {
-          state.lastNotifiedState.dividendsPaidKeys[divKey] = true;
-          dirty = true;
-          const totalReceived = ev.amount * pos.qty;
-          sendNativeMobileNotification(
-            `Provento Pago · ${ev.ticker}`,
-            `${ev.kind} creditado hoje: ${fmtPerShare(ev.amount, ev.currency)}/cota (Total estimado: ${fmtCurrency(totalReceived, ev.currency)}).`,
-            divKey
-          );
-        }
+  // 4) Proventos que caíram hoje nos ativos da carteira
+  // Antes usava a quantidade de hoje: avisava (e somava) provento de ação comprada depois da Data Com.
+  // Agora vale a quantidade que você tinha na Data Com, como na corretora; JCP já sai líquido de IR.
+  if (state.insightsPrefs.dividends) {
+    const map = state.lastNotifiedState.dividendsPaidKeys || {};
+    // Guarda só os últimos 60 dias de avisos
+    const cutoff = localISODate(new Date(Date.now() - 60 * 86400000));
+    for (const key of Object.keys(map)) {
+      const d = key.match(/\d{4}-\d{2}-\d{2}/)?.[0];
+      if (!d || d < cutoff) {
+        delete map[key];
+        dirty = true;
       }
     }
+    state.lastNotifiedState.dividendsPaidKeys = map;
+    const heldTickers = new Set(state.transactions.map((tx) => String(tx.ticker || "").toUpperCase()));
+    for (const ev of getDividendEvents()) {
+      if (ev.dataPgto !== todayISO || !heldTickers.has(ev.ticker)) continue;
+      const qty = getHeldQty(ev.ticker, ev.dataCom);
+      if (!(qty > 0)) continue;
+      const divKey = `${ev.ticker}-${ev.dataPgto}-${ev.kind}-${ev.amount}`;
+      if (map[divKey]) continue;
+      map[divKey] = true;
+      dirty = true;
+      const isJcp = /JSCP|JCP|juros sobre/i.test(ev.kind || "");
+      const total = ev.amount * qty * (isJcp ? 0.825 : 1);
+      sendNativeMobileNotification(
+        `Caiu provento · ${ev.ticker}`,
+        `${ev.kind}: ${fmtCurrency(total, ev.currency)} na conta hoje (${fmtCotas(qty)} × ${fmtPerShare(ev.amount, ev.currency)}${isJcp ? ", líquido de IR" : ""}).`,
+        `div-${divKey}`
+      );
+    }
   }
+
+  // 4b) Notícias dos ativos da carteira (assíncrono, no máximo a cada 30 min)
+  if (state.insightsPrefs.assetNews) checkPortfolioNews();
 
   // 5) Preço alvo atingido (Comprar ou Vender)
   if (state.insightsPrefs.buyOrSell) {
@@ -11072,6 +11094,96 @@ function evaluateInsightsPushTriggers() {
 
   if (dirty) {
     saveInsightsPreferences();
+  }
+}
+
+/* NOTÍCIAS DOS ATIVOS DA CARTEIRA
+   A cada 30 min (com o app aberto) busca no Google Notícias, pelo servidor de dados, as manchetes dos
+   últimos dias de cada ativo da carteira. Só conta a manchete que cita o ticker ou o nome da empresa
+   (evita listas genéricas) e avisa só o que é novo. Na primeira vez só memoriza, para não chover aviso. */
+const NEWS_CHECK_INTERVAL_MS = 30 * 60 * 1000;
+const NEWS_SEEN_KEY_TTL_DAYS = 10;
+const NEWS_TICKER_GAP_MS = 3 * 3600 * 1000;
+// Assuntos que não mexem com o investimento (vagas, promoções de shopping, eventos, esportes...)
+const NEWS_IGNORE_RE = /\b(vagas?|emprego|estagio|trainee|concurso|promocao|promocoes|cupom|sorteio|black friday|horario de funcionamento|natal|show|ingresso|futebol|campeonato|patrocinio)\b/;
+const newsCheckState = { running: false, lastAt: 0 };
+
+function plainText(s) {
+  return String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+}
+
+// "Itaú Unibanco PN" -> "Itaú Unibanco"; "Caixa Seguridade ON" -> "Caixa Seguridade"
+function companyShortName(ticker) {
+  const info = getAssetInfo(ticker) || {};
+  const name = String(info.name || "")
+    .replace(/\b(ON|PN|PNA|PNB|UNT|Unit|N1|N2|NM|ED|EJ|S\.?A\.?)\b/gi, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!name || name.toUpperCase() === ticker || name.length < 3) return "";
+  return name;
+}
+
+function newsHash(s) {
+  let h = 0;
+  for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+async function checkPortfolioNews(force = false) {
+  if (newsCheckState.running || !hasDataProxy()) return;
+  if (!force && Date.now() - newsCheckState.lastAt < NEWS_CHECK_INTERVAL_MS) return;
+  if (!("Notification" in window) || Notification.permission !== "granted") return;
+  newsCheckState.running = true;
+  newsCheckState.lastAt = Date.now();
+  try {
+    const seen = state.lastNotifiedState.newsSeenKeys || {};
+    const tickerAt = state.lastNotifiedState.newsTickerAt || {};
+    const firstRun = !state.lastNotifiedState.newsSeeded;
+    const cutoffMs = Date.now() - NEWS_SEEN_KEY_TTL_DAYS * 86400000;
+    for (const [k, at] of Object.entries(seen)) if (!(at > cutoffMs)) delete seen[k];
+
+    const tickers = [...new Set(getConsolidatedPositions().filter((p) => p.qty > 0 && B3_TYPES.includes(p.type)).map((p) => p.ticker))].slice(0, 15);
+    for (const ticker of tickers) {
+      const name = companyShortName(ticker);
+      const isFund = /11$/.test(ticker) && getAssetInfo(ticker).type !== "Ações";
+      const q = name && !isFund ? `"${ticker}" OR "${name}"` : `"${ticker}"`;
+      const data = await proxyFetch("/noticias", { q, dias: 2 }, 15000);
+      const items = Array.isArray(data?.items) ? data.items : [];
+      const nameKey = plainText(name);
+      const fresh = [];
+      for (const it of items) {
+        const title = String(it.title || "").trim();
+        if (!title) continue;
+        const t = plainText(title);
+        // Só manchetes que citam o ativo, e sem assunto que não mexe com o investimento
+        if (!t.includes(ticker.toLowerCase()) && !(nameKey && !isFund && t.includes(nameKey))) continue;
+        if (NEWS_IGNORE_RE.test(t)) continue;
+        const published = Date.parse(it.publishedAt || "");
+        if (Number.isFinite(published) && Date.now() - published > 36 * 3600000) continue;
+        const key = newsHash(`${ticker}|${t}`);
+        if (seen[key] || fresh.some((f) => f.key === key)) continue;
+        fresh.push({ key, title, source: it.source || "", link: /^https?:\/\//.test(it.link || "") ? it.link : "" });
+      }
+      if (!fresh.length) continue;
+      // No máximo 1 aviso por ativo a cada 3 h; o que chegar no intervalo vai junto no próximo aviso
+      const lastAt = tickerAt[ticker] || 0;
+      if (!firstRun && Date.now() - lastAt < NEWS_TICKER_GAP_MS) continue;
+      fresh.forEach((f) => (seen[f.key] = Date.now()));
+      if (firstRun) continue;
+      tickerAt[ticker] = Date.now();
+      // Fato relevante / comunicado oficial na frente
+      fresh.sort((a, b) => Number(/fato relevante|comunicado/i.test(b.title)) - Number(/fato relevante|comunicado/i.test(a.title)));
+      const top = fresh[0];
+      const title = fresh.length === 1 ? `Notícia · ${ticker}` : `${fresh.length} notícias · ${ticker}`;
+      const body = `${top.title}${top.source ? ` (${top.source})` : ""}${fresh.length > 1 ? ` e mais ${fresh.length - 1}` : ""}`;
+      sendNativeMobileNotification(title, body, `news-${ticker}-${newsHash(top.title)}`, top.link || "./index.html#insights");
+    }
+    state.lastNotifiedState.newsSeenKeys = seen;
+    state.lastNotifiedState.newsTickerAt = tickerAt;
+    state.lastNotifiedState.newsSeeded = true;
+    saveInsightsPreferences();
+  } finally {
+    newsCheckState.running = false;
   }
 }
 
@@ -11222,6 +11334,7 @@ function initInsightsEngine() {
     ["toggle-ins-market-close", "marketClose", "Fechamento do mercado"],
     ["toggle-ins-asset-variation", "assetVariation", "Variação dos ativos da carteira"],
     ["toggle-ins-dividends", "dividends", "Aviso de proventos pagos"],
+    ["toggle-ins-asset-news", "assetNews", "Notícias dos ativos da carteira"],
     ["toggle-ins-buy-sell", "buyOrSell", "Alertas de preço alvo (Comprar/Vender)"]
   ];
 

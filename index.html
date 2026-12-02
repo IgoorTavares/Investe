@@ -324,6 +324,8 @@
 
         <!-- ABA RESUMO -->
         <div id="tab-resumo" class="tab-pane active">
+          <!-- Aviso: lançamento do Tesouro com quantidade em reais (catálogo antigo) -->
+          <div id="tesouro-fix-card" class="card" style="display: none; margin-bottom: 12px;"></div>
           <!-- CARD ESCURO DESLIZÁVEL (CARROSSEL 4 SLIDES: PATRIMÔNIO, LUCRO, PROVENTOS 12M, VARIAÇÃO/RENTABILIDADE) -->
           <div class="dark-kpi-carousel-card">
             <div class="dark-kpi-track" id="dark-kpi-track">
@@ -898,6 +900,17 @@
             </div>
             <label class="ios-switch" aria-label="Notificar proventos">
               <input type="checkbox" id="toggle-ins-dividends" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+
+          <div class="ins-notif-row">
+            <div>
+              <div class="ins-notif-label">Notícias da carteira</div>
+              <div class="ins-card-sub">Manchetes e fatos relevantes dos seus ativos</div>
+            </div>
+            <label class="ios-switch" aria-label="Notificar notícias dos ativos da carteira">
+              <input type="checkbox" id="toggle-ins-asset-news" checked />
               <span class="ios-slider"></span>
             </label>
           </div>
@@ -1712,6 +1725,7 @@
         </div>
 
         <button id="btn-logout-mobile" class="btn-danger-outline" style="margin-top: 20px;">Sair da conta</button>
+        <p id="app-version-label" style="margin: 14px 0 0; text-align: center; font-size: 12px; color: var(--text-muted);"></p>
       </section>
 
       <!-- SUB-VIEW: CONFIGURAÇÕES DE CONTA -->
