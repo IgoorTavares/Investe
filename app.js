@@ -1762,6 +1762,7 @@ async function runLiveQuotesRefresh(showFeedback = false) {
     if (gotNewQuotes) saveQuotesSnapshot();
     renderAll();
     renderInsightsHub();
+    if (document.getElementById("view-insights-market")?.classList.contains("active")) renderMarketPanelView();
     evaluateInsightsPushTriggers();
     if (showFeedback) showToast(gotNewQuotes ? "Cotações e taxas atualizadas!" : "Sem conexão: mantendo a última atualização.");
   } finally {
@@ -1785,7 +1786,7 @@ function saveQuotesSnapshot() {
   const indices = {};
   Object.entries(MARKET_INDICES_CATALOG).forEach(([k, it]) => {
     if (it.isLive) {
-      indices[k] = { points: it.points, prevClose: it.prevClose, changePct: it.changePct, open: it.open, high: it.high, low: it.low, series: it.series };
+      indices[k] = { points: it.points, prevClose: it.prevClose, changePct: it.changePct, open: it.open, high: it.high, low: it.low, marketTime: it.marketTime || null, series: it.series };
     }
   });
   safeLocalSet(
@@ -2196,6 +2197,7 @@ function switchActiveView(viewId) {
     "insights",
     "insights-market",
     "insights-index-detail",
+    "insights-indicator",
     "insights-targets",
     "menu",
     "account-settings",
@@ -2219,13 +2221,14 @@ function switchActiveView(viewId) {
   if (viewId === "category-assets") navTarget = "carteira";
   if (viewId === "dividend-agenda") navTarget = state.agendaReturnView === "menu" ? "menu" : "home";
   if (viewId === "ranking-detail") navTarget = "rankings";
-  if (["insights", "insights-market", "insights-index-detail", "insights-targets"].includes(viewId)) {
+  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets"].includes(viewId)) {
     navTarget = "insights";
   }
+  if (viewId === "rankings" && state.rankingReturnView === "insights-market") navTarget = "insights";
   if (viewId === "asset-detail") {
     if (state.detailReturnView === "dividend-agenda") navTarget = "home";
     else if (state.detailReturnView === "ranking-detail") navTarget = "rankings";
-    else if (state.detailReturnView === "insights" || state.detailReturnView === "insights-targets") navTarget = "insights";
+    else if (["insights", "insights-targets", "insights-market"].includes(state.detailReturnView)) navTarget = "insights";
     else if (state.detailReturnView === "favorites" || state.detailReturnView === "recommended-portfolios") navTarget = "menu";
     else if (state.detailReturnView === "busca") navTarget = "busca";
     else navTarget = "carteira";
@@ -6640,6 +6643,7 @@ async function fetchMarketIndicesData() {
           item.changePct = Number(pct.toFixed(2));
           item.high = meta.regularMarketDayHigh || meta.regularMarketPrice;
           item.low = meta.regularMarketDayLow || meta.regularMarketPrice;
+          item.marketTime = meta.regularMarketTime || item.marketTime || null; // hora da cotação (painel Mercado)
           item.isLive = true;
         }
 
@@ -6822,53 +6826,13 @@ function renderAllTargetsView() {
   bindTargetRowEvents(container);
 }
 
-function renderMarketPanelView() {
-  const grid = document.getElementById("market-indices-cards-grid");
-  const bannerTitle = document.getElementById("market-closing-banner-title");
-  if (!grid) return;
-
-  const region = state.marketRegion;
-  const period = state.marketPeriod;
-
-  if (bannerTitle) {
-    bannerTitle.textContent = region === "BR" ? "Fechamento do pregão" : "Fechamento de Nova York";
-  }
-
-  const keys = region === "BR" ? ["IBOV", "IFIX", "IDIV", "SMLL", "IBRX100"] : ["SP500", "NDX", "DJI", "RUT"];
-
-  grid.innerHTML = keys
-    .map((k, i) => {
-      const idx = MARKET_INDICES_CATALOG[k];
-      const series = idx.series[period] || idx.series["1D"];
-      const periodPct =
-        period === "1D"
-          ? idx.changePct
-          : series.length > 1 && series[0] > 0
-          ? ((series[series.length - 1] - series[0]) / series[0]) * 100
-          : idx.changePct;
-      const isPos = periodPct >= 0;
-      const arrow = isPos ? "▲" : "▼";
-      const pctStr = `${arrow} ${Math.abs(periodPct).toFixed(2).replace(".", ",")}%`;
-      const isFullSpan = region === "BR" && i === 4;
-
-      return `
-        <div class="mkt-index-card ${isFullSpan ? "full-span" : ""}" data-select-index="${idx.key}" role="button" tabindex="0">
-          <div class="mkt-index-code">${idx.code}</div>
-          <div class="mkt-index-val">${fmtIndexNumber(idx.points)}</div>
-          <div class="mkt-index-chg ${isPos ? "pos" : "neg"}">${pctStr}</div>
-          <div class="mkt-index-spark-wrap">${buildSparklineSvg(series, isPos, 52, false)}</div>
-        </div>`;
-    })
-    .join("");
-
-  grid.querySelectorAll("[data-select-index]").forEach((card) => {
-    card.addEventListener("click", () => {
-      openIndexDetailView(card.getAttribute("data-select-index"));
-    });
-  });
-}
-
 function openIndexDetailView(indexKey) {
+  // Índices que estão no painel novo abrem a página completa (histórico de 1 mês ao máximo)
+  if (MKT_INDICATORS[indexKey]) {
+    state.mktReturnView = "insights";
+    openMarketIndicatorView(indexKey);
+    return;
+  }
   state.selectedIndexKey = indexKey || "IBOV";
   state.indexDetailPeriod = "1D";
   document.querySelectorAll("[data-idx-period]").forEach((b) => {
@@ -6911,6 +6875,681 @@ function renderIndexDetailView() {
   if (toggleSingle) {
     toggleSingle.checked = state.insightsPrefs.indexAlerts[idx.key] !== false;
   }
+}
+
+/* =====================================================================
+   PAINEL MERCADO (Insights → Mercado): indicadores do Brasil e dos EUA,
+   página de cada indicador com histórico de 1 mês até o máximo e rankings do pregão.
+   Fontes: Banco Central (SGS), Yahoo (servidor de dados), Tesouro Transparente e brapi.
+   ===================================================================== */
+const MKT_PERIODS = ["1M", "6M", "1A", "3A", "5A", "10A", "MAX"];
+const MKT_PERIOD_DAYS = { "1M": 31, "6M": 183, "1A": 366, "3A": 1096, "5A": 1827, "10A": 3653, MAX: null };
+const MKT_PERIOD_TEXT = { "1M": "em 1 mês", "6M": "em 6 meses", "1A": "em 1 ano", "3A": "em 3 anos", "5A": "em 5 anos", "10A": "em 10 anos", MAX: "no histórico" };
+const MKT_YAHOO_QUERY = {
+  "1M": "range=1mo&interval=1d",
+  "6M": "range=6mo&interval=1d",
+  "1A": "range=1y&interval=1d",
+  "3A": "range=5y&interval=1wk",
+  "5A": "range=5y&interval=1wk",
+  "10A": "range=10y&interval=1wk",
+  MAX: "range=max&interval=1mo"
+};
+
+// unit: pts (pontos), pct (% a.a. ou 12m), pp (pontos percentuais), brl4 (R$ 0,0000), usd (US$)
+// chg: como mostrar a variação do dia — "pct" (%) ou "pp" (pontos percentuais)
+const MKT_INDICATORS = {
+  IBOV: { label: "Ibovespa", region: "BR", unit: "pts", chg: "pct", src: "yahoo", symbol: "^BVSP", idxKey: "IBOV", fonte: "B3",
+    about: "Principal índice da bolsa brasileira: a média do desempenho das ações mais negociadas da B3." },
+  IFIX: { label: "IFIX", region: "BR", unit: "pts", chg: "pct", src: "yahoo", symbol: "XFIX11.SA", scaleToIdx: "IFIX", idxKey: "IFIX", fonte: "B3",
+    histNote: "Histórico pelo ETF XFIX11, que replica o IFIX (o índice em si não tem série pública gratuita).",
+    about: "Índice dos fundos imobiliários (FIIs) mais negociados da B3." },
+  SELIC: { label: "Selic", region: "BR", unit: "pct", chg: "pp", src: "bcb", sgs: 432, freq: "d", tag: "a.a.", fonte: "Banco Central",
+    about: "Taxa básica de juros, definida pelo Copom a cada 45 dias. Serve de referência para todos os juros do país." },
+  CDI: { label: "CDI", region: "BR", unit: "pct", chg: "pp", src: "bcb", sgs: 4389, freq: "d", tag: "a.a.", fonte: "B3",
+    about: "Taxa dos empréstimos de um dia entre bancos. É a referência da renda fixa pós-fixada (CDB, LCI, LCA)." },
+  DIFUT: { label: "DI futuro", region: "BR", unit: "pct", chg: "pp", src: "td", serie: "prefixado", fonte: "Tesouro Direto (taxa prefixada)",
+    histNote: "Referência pela taxa do Tesouro Prefixado de mesmo vencimento, que acompanha de perto o DI futuro da B3.",
+    about: "Mostra quanto o mercado espera de juros até uma data futura. Sobe quando o mercado aposta em juros mais altos." },
+  JUROREAL: { label: "Juro real", region: "BR", unit: "pct", chg: "pp", src: "td", serie: "juro-real", tag: "5 anos", fonte: "Tesouro Direto (IPCA+)",
+    histNote: "Taxa do Tesouro IPCA+ com vencimento mais próximo de 5 anos.",
+    about: "Quanto um título paga acima da inflação. É o ganho real de quem compra Tesouro IPCA+." },
+  IPCA: { label: "IPCA", region: "BR", unit: "pct", chg: "pp", src: "bcb", sgs: 13522, freq: "m", tag: "12m", fonte: "IBGE",
+    about: "Inflação oficial do Brasil, acumulada nos últimos 12 meses. A meta do Banco Central é 3%." },
+  IGPM: { label: "IGP-M", region: "BR", unit: "pct", chg: "pp", src: "bcb", sgs: 189, freq: "m", acc12: true, tag: "12m", fonte: "FGV",
+    about: "Índice de preços da FGV, acumulado em 12 meses. Usado para reajustar aluguéis e alguns contratos." },
+  DOLAR: { label: "Dólar", region: "BR", unit: "brl4", chg: "pct", src: "bcb", sgs: 1, freq: "d", tag: "PTAX", fonte: "Banco Central",
+    about: "Cotação oficial (PTAX) do dólar comercial, calculada pelo Banco Central a partir dos negócios do dia." },
+  OURO: { label: "Ouro", region: "BR", unit: "usd", chg: "pct", src: "yahoo", symbol: "GC=F", tag: "onça", fonte: "Mercado internacional (COMEX)",
+    about: "Preço da onça-troy (31,1 g) de ouro em dólar no mercado futuro de Nova York." },
+  SPREAD: { label: "Spread", region: "BR", unit: "pp", chg: "pp", src: "bcb", sgs: 20783, freq: "m", fonte: "Banco Central",
+    about: "Diferença média entre os juros que os bancos cobram nos empréstimos e o que pagam para captar." },
+  SP500: { label: "S&P 500", region: "US", unit: "pts", chg: "pct", src: "yahoo", symbol: "^GSPC", idxKey: "SP500", fonte: "S&P Dow Jones Indices",
+    about: "As 500 maiores empresas listadas nos EUA. É o principal termômetro da bolsa americana." },
+  NDX: { label: "Nasdaq 100", region: "US", unit: "pts", chg: "pct", src: "yahoo", symbol: "^NDX", idxKey: "NDX", fonte: "Nasdaq",
+    about: "As 100 maiores empresas não financeiras da Nasdaq, com muito peso de tecnologia." },
+  DJI: { label: "Dow Jones", region: "US", unit: "pts", chg: "pct", src: "yahoo", symbol: "^DJI", idxKey: "DJI", fonte: "S&P Dow Jones Indices",
+    about: "Índice tradicional com 30 grandes empresas americanas." },
+  RUT: { label: "Russell 2000", region: "US", unit: "pts", chg: "pct", src: "yahoo", symbol: "^RUT", idxKey: "RUT", fonte: "FTSE Russell",
+    about: "As 2.000 empresas menores (small caps) da bolsa americana." }
+};
+const MKT_ORDER = {
+  BR: ["IBOV", "IFIX", "SELIC", "CDI", "DIFUT", "JUROREAL", "IPCA", "IGPM", "DOLAR", "OURO", "SPREAD"],
+  US: ["SP500", "NDX", "DJI", "RUT"]
+};
+
+const MKT_PANEL_CACHE_KEY = "investe_mkt_panel_v1";
+const MKT_MOVERS_CACHE_KEY = "investe_mkt_movers_v1";
+const MKT_PANEL_TTL_MS = 15 * 60 * 1000;
+const mktPanel = { data: {}, at: 0, loading: null, movers: null, moversAt: 0, moversLoading: null, hist: {}, prefixVenc: null };
+
+(function hydrateMktPanel() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MKT_PANEL_CACHE_KEY) || "null");
+    if (saved?.data) {
+      mktPanel.data = saved.data;
+      mktPanel.at = saved.at || 0;
+      mktPanel.prefixVenc = saved.prefixVenc || null;
+    }
+    const mv = JSON.parse(localStorage.getItem(MKT_MOVERS_CACHE_KEY) || "null");
+    if (mv?.rows) {
+      mktPanel.movers = mv.rows;
+      mktPanel.moversAt = mv.at || 0;
+    }
+  } catch (e) {}
+})();
+
+const mktNum = (v, d) => Number(v).toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+
+function fmtMktValue(unit, v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "—";
+  if (unit === "pts") return mktNum(v, 0);
+  if (unit === "pct") return `${mktNum(v, 2)}%`;
+  if (unit === "pp") return `${mktNum(v, 2)} p.p.`;
+  if (unit === "brl4") return `R$ ${mktNum(v, 4)}`;
+  if (unit === "usd") return `US$ ${mktNum(v, v >= 1000 ? 0 : 2)}`;
+  return mktNum(v, 2);
+}
+
+function fmtMktChange(chgUnit, v) {
+  if (v === null || v === undefined || !Number.isFinite(v)) return "";
+  const sign = v > 0 ? "+" : v < 0 ? "−" : "";
+  return chgUnit === "pp" ? `${sign}${mktNum(Math.abs(v), 2)} p.p.` : `${sign}${mktNum(Math.abs(v), 2)}%`;
+}
+
+function mktFmtMoney(v) {
+  if (!(v > 0)) return "—";
+  if (v >= 1e9) return `R$ ${mktNum(v / 1e9, 1)} bi`;
+  if (v >= 1e6) return `R$ ${mktNum(v / 1e6, 1)} mi`;
+  return `R$ ${mktNum(v / 1e3, 0)} mil`;
+}
+
+const mktDateBR = (d) => d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "America/Sao_Paulo" });
+const mktMonthBR = (d) => {
+  const m = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][d.getUTCMonth()];
+  return `${m}/${String(d.getUTCFullYear()).slice(2)}`;
+};
+// Data/hora de referência: hora se for de hoje, senão o dia
+function mktRefLabel(ms, monthly = false) {
+  if (!ms) return "";
+  const d = new Date(ms);
+  if (monthly) return mktMonthBR(d);
+  // Banco Central e Tesouro dão só o dia (guardado às 12:00 UTC): mostra a data, não uma hora inventada
+  if (d.getUTCHours() === 12 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) return mktDateBR(d);
+  const today = new Date().toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
+  if (d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) === today && d.getUTCHours() + d.getUTCMinutes() > 0) {
+    return d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
+  }
+  return mktDateBR(d);
+}
+
+const bcbDateToMs = (s) => {
+  const [d, m, y] = String(s || "").split("/").map(Number);
+  return y ? Date.UTC(y, m - 1, d, 12) : null;
+};
+const msToBcbDate = (ms) => {
+  const d = new Date(ms);
+  return `${String(d.getUTCDate()).padStart(2, "0")}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${d.getUTCFullYear()}`;
+};
+
+// Série do Banco Central entre duas datas. A API limita séries diárias a 10 anos por consulta: divide em janelas.
+async function fetchBcbRange(sgs, fromMs, toMs = Date.now()) {
+  const windows = [];
+  const tenYears = 9.9 * 365.25 * 86400000;
+  for (let start = fromMs; start <= toMs; start += tenYears + 86400000) windows.push([start, Math.min(toMs, start + tenYears)]);
+  // Janelas antes do início da série respondem com erro: ignora e fica com as que vieram
+  const settled = await Promise.allSettled(
+    windows.map(async ([a, b]) => {
+      const url = `https://api.bcb.gov.br/dados/serie/bcdata.sgs.${sgs}/dados?formato=json&dataInicial=${msToBcbDate(a)}&dataFinal=${msToBcbDate(b)}`;
+      const res = await fetchWithTimeout(url, {}, 15000);
+      if (!res.ok) throw new Error(`BCB ${sgs} HTTP ${res.status}`);
+      const arr = await res.json();
+      return Array.isArray(arr) ? arr : [];
+    })
+  );
+  const parts = settled.filter((s) => s.status === "fulfilled").map((s) => s.value);
+  if (!parts.length) throw new Error(`BCB ${sgs} indisponível`);
+  const now = Date.now();
+  const map = new Map();
+  for (const row of parts.flat()) {
+    const t = bcbDateToMs(row.data);
+    const v = parseFloat(row.valor);
+    if (t && t <= now && Number.isFinite(v)) map.set(t, v); // a Selic vem com datas futuras (meta até a próxima reunião)
+  }
+  return [...map.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+// Variação mensal (IGP-M) -> acumulado em 12 meses
+function accumulate12m(points) {
+  const out = [];
+  for (let i = 11; i < points.length; i++) {
+    let acc = 1;
+    for (let k = i - 11; k <= i; k++) acc *= 1 + points[k][1] / 100;
+    out.push([points[i][0], Number(((acc - 1) * 100).toFixed(2))]);
+  }
+  return out;
+}
+
+function downsamplePoints(points, max = 420) {
+  if (points.length <= max) return points;
+  const step = points.length / max;
+  const out = [];
+  for (let i = 0; i < max; i++) out.push(points[Math.floor(i * step)]);
+  if (out[out.length - 1] !== points[points.length - 1]) out.push(points[points.length - 1]);
+  return out;
+}
+
+function yahooPoints(result) {
+  const ts = result?.timestamp || [];
+  const closes = result?.indicators?.quote?.[0]?.close || [];
+  const pts = [];
+  ts.forEach((t, i) => {
+    const c = closes[i];
+    if (typeof c === "number" && c > 0) pts.push([t * 1000, c]);
+  });
+  return pts;
+}
+
+// Vencimento usado como "DI futuro": o Tesouro Prefixado (sem cupom) que vence daqui a ~1 ano
+async function mktPrefixVenc() {
+  if (!Object.keys(tesouroState.byTicker || {}).length) await fetchTesouroPrices().catch(() => {});
+  const minTs = Date.now() + 300 * 86400000;
+  const options = Object.values(tesouroState.byTicker || {})
+    .filter((r) => /prefixado/i.test(r.tipo) && !/juros/i.test(r.tipo) && Date.parse(r.vencimento) >= minTs)
+    .sort((a, b) => a.vencimento.localeCompare(b.vencimento));
+  if (options[0]) mktPanel.prefixVenc = options[0].vencimento;
+  return mktPanel.prefixVenc;
+}
+
+// Taxa atual pelos títulos de hoje (reserva quando o servidor ainda não tem /tesouro-serie)
+function mktTesouroNow(meta) {
+  const titles = Object.values(tesouroState.byTicker || {});
+  if (meta.serie === "prefixado") {
+    const t = titles.find((r) => /prefixado/i.test(r.tipo) && !/juros/i.test(r.tipo) && r.vencimento === mktPanel.prefixVenc);
+    return t ? t.taxaVenda || t.taxaCompra : null;
+  }
+  const alvo = Date.now() + 5 * 365.25 * 86400000;
+  let best = null;
+  for (const r of titles) {
+    if (!/^tesouro ipca\+$/i.test(String(r.tipo).trim())) continue;
+    const diff = Math.abs(Date.parse(r.vencimento) - alvo);
+    if (!best || diff < best.diff) best = { diff, r };
+  }
+  return best ? best.r.taxaVenda || best.r.taxaCompra : null;
+}
+
+async function fetchTesouroSerie(meta, periodo) {
+  const params = { serie: meta.serie, periodo };
+  if (meta.serie === "prefixado") {
+    const venc = mktPanel.prefixVenc || (await mktPrefixVenc());
+    if (!venc) return null;
+    params.venc = venc;
+  }
+  const j = await proxyFetch("/tesouro-serie", params, 30000);
+  if (!Array.isArray(j?.pontos) || !j.pontos.length) return null;
+  return j.pontos.map(([d, v]) => [Date.parse(`${d}T12:00:00Z`), v]);
+}
+
+// Valor atual + variação de um indicador
+async function loadMktIndicatorNow(key) {
+  const meta = MKT_INDICATORS[key];
+  if (meta.idxKey && meta.src === "yahoo") {
+    const idx = MARKET_INDICES_CATALOG[meta.idxKey];
+    if (!idx?.isLive) return null;
+    return { value: idx.points, change: idx.changePct, ref: idx.marketTime ? idx.marketTime * 1000 : lastQuotesRefreshAt || Date.now() };
+  }
+  if (meta.src === "yahoo") {
+    const r = await fetchYahooChart(meta.symbol, "interval=1d&range=5d");
+    const price = r?.meta?.regularMarketPrice;
+    if (!(price > 0)) return null;
+    const pts = yahooPoints(r);
+    const prev = r.meta.previousClose || (pts.length >= 2 ? pts[pts.length - 2][1] : null);
+    return { value: price, change: prev > 0 ? ((price - prev) / prev) * 100 : null, ref: (r.meta.regularMarketTime || 0) * 1000 };
+  }
+  if (meta.src === "bcb") {
+    const back = meta.freq === "m" ? (meta.acc12 ? 800 : 120) : 20;
+    let pts = await fetchBcbRange(meta.sgs, Date.now() - back * 86400000);
+    if (meta.acc12) pts = accumulate12m(pts);
+    if (!pts.length) return null;
+    const [t, v] = pts[pts.length - 1];
+    const prev = pts.length >= 2 ? pts[pts.length - 2][1] : null;
+    const change = prev === null ? null : meta.chg === "pct" ? ((v - prev) / prev) * 100 : v - prev;
+    return { value: v, change, ref: t };
+  }
+  if (meta.src === "td") {
+    const pts = hasDataProxy() ? await fetchTesouroSerie(meta, "1M").catch(() => null) : null;
+    if (pts?.length) {
+      mktPanel.hist[`${key}|1M`] = { at: Date.now(), points: pts };
+      const [t, v] = pts[pts.length - 1];
+      const prev = pts.length >= 2 ? pts[pts.length - 2][1] : null;
+      return { value: v, change: prev === null ? null : v - prev, ref: t };
+    }
+    if (meta.serie === "prefixado") await mktPrefixVenc();
+    const v = mktTesouroNow(meta);
+    return v ? { value: v, change: null, ref: tesouroState.dataBase ? Date.parse(`${tesouroState.dataBase}T12:00:00Z`) : null } : null;
+  }
+  return null;
+}
+
+function refreshMarketPanelData(force = false) {
+  if (!force && Date.now() - mktPanel.at < MKT_PANEL_TTL_MS && Object.keys(mktPanel.data).length) return Promise.resolve();
+  if (mktPanel.loading) return mktPanel.loading;
+  mktPanel.loading = (async () => {
+    // Índices (Ibovespa, S&P...) vêm da atualização geral de cotações
+    if (!Object.values(MARKET_INDICES_CATALOG).some((i) => i.isLive)) await fetchMarketIndicesData().catch(() => {});
+    if (MKT_INDICATORS.DIFUT && !mktPanel.prefixVenc) await mktPrefixVenc().catch(() => {});
+    const keys = Object.keys(MKT_INDICATORS);
+    const results = await Promise.allSettled(keys.map((k) => loadMktIndicatorNow(k)));
+    let changed = false;
+    results.forEach((r, i) => {
+      if (r.status === "fulfilled" && r.value && Number.isFinite(r.value.value)) {
+        mktPanel.data[keys[i]] = r.value;
+        changed = true;
+      }
+    });
+    if (changed) {
+      mktPanel.at = Date.now();
+      safeLocalSet(MKT_PANEL_CACHE_KEY, JSON.stringify({ at: mktPanel.at, data: mktPanel.data, prefixVenc: mktPanel.prefixVenc }));
+    }
+  })().finally(() => {
+    mktPanel.loading = null;
+    if (document.getElementById("view-insights-market")?.classList.contains("active")) renderMarketPanelView();
+  });
+  return mktPanel.loading;
+}
+
+// Histórico de um indicador no período (cache de 1 hora na memória)
+async function loadMktHistory(key, period) {
+  const cacheKey = `${key}|${period}`;
+  const cached = mktPanel.hist[cacheKey];
+  if (cached && Date.now() - cached.at < 60 * 60 * 1000) return cached.points;
+  const meta = MKT_INDICATORS[key];
+  const days = MKT_PERIOD_DAYS[period];
+  const since = days ? Date.now() - days * 86400000 : null;
+  let pts = [];
+
+  if (meta.src === "yahoo") {
+    const r = await fetchYahooChart(meta.symbol, MKT_YAHOO_QUERY[period], 12000);
+    pts = yahooPoints(r);
+    if (meta.scaleToIdx && pts.length) {
+      // XFIX11 -> pontos do IFIX: mesma forma do gráfico, na escala do índice de hoje
+      const idxNow = MARKET_INDICES_CATALOG[meta.scaleToIdx]?.points || mktPanel.data[key]?.value;
+      const last = pts[pts.length - 1][1];
+      if (idxNow > 0 && last > 0) pts = pts.map(([t, v]) => [t, (v * idxNow) / last]);
+    }
+  } else if (meta.src === "bcb") {
+    const from = since ? since - (meta.acc12 ? 370 * 86400000 : 0) : Date.UTC(1995, 0, 1);
+    pts = await fetchBcbRange(meta.sgs, from);
+    if (meta.acc12) pts = accumulate12m(pts);
+    pts = downsamplePoints(pts);
+  } else if (meta.src === "td") {
+    pts = (hasDataProxy() ? await fetchTesouroSerie(meta, period).catch(() => null) : null) || [];
+  }
+
+  if (since) pts = pts.filter(([t]) => t >= since);
+  if (pts.length) mktPanel.hist[cacheKey] = { at: Date.now(), points: pts };
+  return pts;
+}
+
+/* ---------- Painel ---------- */
+// Índices de bolsa: sempre a cotação mais recente da atualização geral (a cada 15 min)
+function mktCurrent(key) {
+  const meta = MKT_INDICATORS[key];
+  const idx = meta?.idxKey ? MARKET_INDICES_CATALOG[meta.idxKey] : null;
+  if (idx?.isLive && meta.src === "yahoo") {
+    return { value: idx.points, change: idx.changePct, ref: idx.marketTime ? idx.marketTime * 1000 : lastQuotesRefreshAt || Date.now() };
+  }
+  return mktPanel.data[key] || null;
+}
+
+function mktTileHTML(key) {
+  const meta = MKT_INDICATORS[key];
+  const d = mktCurrent(key);
+  const ch = d?.change;
+  const dir = !Number.isFinite(ch) || Math.abs(ch) < 0.005 ? "flat" : ch > 0 ? "up" : "down";
+  const badge =
+    dir === "flat"
+      ? ""
+      : `<span class="mkt-badge ${dir}">${dir === "up" ? "▲" : "▼"} ${fmtMktChange(meta.chg, ch)}</span>`;
+  let ref = "";
+  if (key === "DIFUT" && mktPanel.prefixVenc) ref = mktMonthBR(new Date(`${mktPanel.prefixVenc}T12:00:00Z`));
+  const when = d?.ref ? mktRefLabel(d.ref, MKT_INDICATORS[key].freq === "m") : "";
+  const metaText = [meta.tag || (meta.idxKey && Number.isFinite(ch) && dir === "flat" ? fmtMktChange("pct", ch) : ""), ref, when]
+    .filter(Boolean)
+    .join(" · ");
+  return `
+    <button type="button" class="mkt-tile ${dir}" data-mkt-open="${key}">
+      <span class="mkt-tile-label">${escapeHtml(meta.label)}</span>
+      <span class="mkt-tile-value">${d ? fmtMktValue(meta.unit, d.value) : "—"}</span>
+      <span class="mkt-tile-meta">${badge}<span class="mkt-tile-when">${escapeHtml(metaText || (d ? "" : "carregando…"))}</span></span>
+    </button>`;
+}
+
+const MKT_CARD_ICON = {
+  BR: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline></svg>',
+  US: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"></circle><line x1="2" y1="12" x2="22" y2="12"></line><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path></svg>',
+  RANK: '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line></svg>'
+};
+
+function mktCardHead(icon, title, sub) {
+  return `
+    <div class="mkt-card-head">
+      <span class="mkt-square-icon">${icon}</span>
+      <div>
+        <div class="ins-card-title">${title}</div>
+        <div class="ins-card-sub">${sub}</div>
+      </div>
+    </div>`;
+}
+
+function renderMarketPanelView() {
+  const box = document.getElementById("mkt-panel-content");
+  const bannerTitle = document.getElementById("market-closing-banner-title");
+  if (!box) return;
+  const region = state.marketRegion === "US" ? "US" : "BR";
+  if (bannerTitle) bannerTitle.textContent = region === "BR" ? "Fechamento do pregão" : "Fechamento de Nova York";
+
+  const updated = mktPanel.at
+    ? `Atualizado ${mktRefLabel(mktPanel.at).includes(":") ? "às " : "em "}${mktRefLabel(mktPanel.at)}`
+    : "Buscando os dados…";
+  const tiles = MKT_ORDER[region].map(mktTileHTML).join("");
+  let html =
+    region === "BR"
+      ? `<div class="ins-card mkt-gold-card">${mktCardHead(MKT_CARD_ICON.BR, "Mercado e índices", `Bolsa, juros, inflação e moedas · ${updated}`)}<div class="mkt-tiles-grid">${tiles}</div></div>`
+      : `<div class="ins-card mkt-gold-card">${mktCardHead(MKT_CARD_ICON.US, "Mercado EUA", `Principais índices de Nova York · ${updated}`)}<div class="mkt-tiles-grid">${tiles}</div></div>`;
+  if (region === "BR") html += renderMktMoversHTML();
+  box.innerHTML = html;
+
+  refreshMarketPanelData();
+  if (region === "BR") ensureMktMovers();
+}
+
+/* ---------- Rankings do pregão (brapi: lista completa da B3 numa consulta) ---------- */
+function ensureMktMovers(force = false) {
+  if (!force && mktPanel.movers && Date.now() - mktPanel.moversAt < 30 * 60 * 1000) return Promise.resolve();
+  if (mktPanel.moversLoading) return mktPanel.moversLoading;
+  mktPanel.moversLoading = (async () => {
+    const data = await brapiFetch("/quote/list", { type: "stock", limit: "2000" }, 20000);
+    const rows = (data?.stocks || [])
+      .filter((r) => r && /^[A-Z0-9]{4,7}$/.test(r.stock || "") && !/F$/.test(r.stock) && r.close > 0)
+      .map((r) => ({
+        t: r.stock,
+        n: prettifyB3Name(r.name || r.stock),
+        c: Number(r.change) || 0,
+        v: (Number(r.volume) || 0) * r.close,
+        m: Number(r.market_cap) || 0
+      }));
+    if (!rows.length) return;
+    mktPanel.movers = rows;
+    mktPanel.moversAt = Date.now();
+    safeLocalSet(MKT_MOVERS_CACHE_KEY, JSON.stringify({ at: mktPanel.moversAt, rows }));
+  })()
+    .catch(() => {})
+    .finally(() => {
+      mktPanel.moversLoading = null;
+      if (document.getElementById("view-insights-market")?.classList.contains("active") && state.marketRegion !== "US") {
+        const holder = document.getElementById("mkt-movers");
+        if (holder) holder.outerHTML = renderMktMoversHTML();
+      }
+    });
+  return mktPanel.moversLoading;
+}
+
+function mktMoverRow(r, valueHTML) {
+  const initials = r.t.slice(0, 2);
+  return `
+    <button type="button" class="mkt-mover-row" data-mkt-ticker="${escapeHtml(r.t)}">
+      <span class="mkt-mover-avatar">${escapeHtml(initials)}</span>
+      <span class="mkt-mover-text">
+        <span class="mkt-mover-ticker">${escapeHtml(r.t)}</span>
+        <span class="mkt-mover-name">${escapeHtml(r.n)}</span>
+      </span>
+      <span class="mkt-mover-value">${valueHTML}</span>
+    </button>`;
+}
+
+function renderMktMoversHTML() {
+  const rows = mktPanel.movers;
+  const when = mktPanel.moversAt ? `atualizado ${mktRefLabel(mktPanel.moversAt).includes(":") ? "às " : "em "}${mktRefLabel(mktPanel.moversAt)}` : "";
+  if (!rows?.length) {
+    return `<div id="mkt-movers" class="ins-card mkt-gold-card">${mktCardHead(MKT_CARD_ICON.RANK, "Rankings do pregão", "Carregando as ações da B3…")}</div>`;
+  }
+  const liquid = rows.filter((r) => r.v >= 5e6);
+  const pill = (c) => `<span class="mkt-badge ${c >= 0 ? "up" : "down"}">${c >= 0 ? "▲" : "▼"} ${fmtMktChange("pct", c)}</span>`;
+  // Maiores empresas: uma linha por empresa (PETR3 e PETR4 contam uma vez, fica a classe mais negociada)
+  const byCompany = new Map();
+  [...rows].sort((a, b) => b.v - a.v).forEach((r) => {
+    if (!byCompany.has(r.n)) byCompany.set(r.n, r);
+  });
+  const cards = [
+    { title: "Maiores altas", sub: "Ações com mais de R$ 5 mi negociados no dia", list: [...liquid].sort((a, b) => b.c - a.c).slice(0, 5), val: (r) => pill(r.c) },
+    { title: "Maiores quedas", sub: "Ações com mais de R$ 5 mi negociados no dia", list: [...liquid].sort((a, b) => a.c - b.c).slice(0, 5), val: (r) => pill(r.c) },
+    { title: "Mais negociadas", sub: "Volume financeiro no dia", list: [...rows].sort((a, b) => b.v - a.v).slice(0, 5), val: (r) => `<span class="mkt-mover-amount">${mktFmtMoney(r.v)}</span>` },
+    { title: "Maiores empresas", sub: "Valor de mercado", list: [...byCompany.values()].sort((a, b) => b.m - a.m).slice(0, 5), val: (r) => `<span class="mkt-mover-amount">${mktFmtMoney(r.m)}</span>` }
+  ];
+  return `
+    <div id="mkt-movers">
+      <div class="mkt-section-title">
+        <h2 class="section-subtitle">Rankings do pregão</h2>
+        <span class="ins-card-sub">Ações da B3 · ${when}</span>
+      </div>
+      <div class="mkt-movers-grid">
+        ${cards
+          .map(
+            (c) => `
+          <div class="ins-card mkt-gold-card mkt-mover-card">
+            <div class="ins-row-between mkt-mover-head">
+              <div>
+                <div class="ins-card-title">${c.title}</div>
+                <div class="ins-card-sub">${c.sub}</div>
+              </div>
+              <button type="button" class="mkt-link-btn" data-mkt-rankings>Rankings →</button>
+            </div>
+            ${c.list.map((r) => mktMoverRow(r, c.val(r))).join("") || '<p class="ins-card-sub">Sem dados agora.</p>'}
+          </div>`
+          )
+          .join("")}
+      </div>
+    </div>`;
+}
+
+/* ---------- Detalhe do indicador ---------- */
+function openMarketIndicatorView(key) {
+  if (!MKT_INDICATORS[key]) return;
+  state.mktIndicatorKey = key;
+  state.mktIndicatorPeriod = state.mktIndicatorPeriod || "1A";
+  renderMarketIndicatorView();
+  switchActiveView("insights-indicator");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function mktCssVar(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+async function renderMarketIndicatorView() {
+  const key = state.mktIndicatorKey;
+  const meta = MKT_INDICATORS[key];
+  if (!meta) return;
+  const period = state.mktIndicatorPeriod || "1A";
+  const d = mktCurrent(key);
+  const setText = (id, txt) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  };
+
+  const vencLabel = key === "DIFUT" && mktPanel.prefixVenc ? ` (${mktMonthBR(new Date(`${mktPanel.prefixVenc}T12:00:00Z`))})` : "";
+  setText("mkt-detail-title", `${meta.label}${meta.tag && ["5 anos", "12m"].includes(meta.tag) ? ` ${meta.tag}` : ""}${vencLabel}`);
+  setText("mkt-detail-source", `Fonte: ${meta.fonte}`);
+  setText("mkt-detail-value", d ? fmtMktValue(meta.unit, d.value) : "—");
+  const dayEl = document.getElementById("mkt-detail-day");
+  if (dayEl) {
+    const ch = d?.change;
+    const freqText = meta.freq === "m" ? "no mês" : "no dia";
+    dayEl.textContent = !Number.isFinite(ch)
+      ? "Sem variação disponível"
+      : Math.abs(ch) < 0.005
+      ? `Estável ${freqText}`
+      : `${fmtMktChange(meta.chg, ch)} ${freqText}`;
+    dayEl.className = `mkt-detail-day ${!Number.isFinite(ch) || Math.abs(ch) < 0.005 ? "" : ch > 0 ? "var-up" : "var-down"}`;
+  }
+  if (d?.ref) {
+    const ref = new Date(d.ref);
+    const isMonthly = meta.freq === "m";
+    const hasTime = !isMonthly && ref.getUTCHours() !== 12;
+    setText(
+      "mkt-detail-consulted",
+      isMonthly
+        ? `Dado de referência: ${mktMonthBR(ref)}.`
+        : !hasTime
+        ? `Dado de ${ref.toLocaleDateString("pt-BR", { timeZone: "UTC" })} (${meta.fonte.split(" (")[0]}).`
+        : `Consultado em ${ref.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}${hasTime ? ` às ${ref.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}` : ""}.`
+    );
+  } else setText("mkt-detail-consulted", "");
+  setText("mkt-detail-about-text", meta.about || "");
+
+  document.querySelectorAll("[data-mkt-hist]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-mkt-hist") === period));
+
+  // Resumo do pregão e alerta: só para os índices de bolsa
+  const idx = meta.idxKey ? MARKET_INDICES_CATALOG[meta.idxKey] : null;
+  document.getElementById("mkt-detail-session-card")?.classList.toggle("hidden", !idx?.isLive);
+  document.getElementById("mkt-detail-notify-card")?.classList.toggle("hidden", !idx);
+  if (idx) {
+    setText("mkt-stat-open", fmtIndexNumber(idx.open));
+    setText("mkt-stat-prev", fmtIndexNumber(idx.prevClose));
+    setText("mkt-stat-high", fmtIndexNumber(idx.high));
+    setText("mkt-stat-low", fmtIndexNumber(idx.low));
+    setText("mkt-notify-sub", `Notificar quando o ${meta.label} oscilar`);
+    const tg = document.getElementById("toggle-mkt-notify");
+    if (tg) tg.checked = state.insightsPrefs.indexAlerts[meta.idxKey] !== false;
+  }
+
+  const empty = document.getElementById("mkt-chart-empty");
+  const showEmpty = (msg) => {
+    if (empty) {
+      empty.textContent = msg;
+      empty.classList.remove("hidden");
+    }
+  };
+  setText("mkt-chart-label", `${meta.label}${d ? ` ${fmtMktValue(meta.unit, d.value)}${meta.unit === "pts" ? " pts" : ""}` : ""}`);
+  setText("mkt-chart-change", "—");
+  setText("mkt-chart-range", "");
+  setText("mkt-chart-note", meta.histNote || "");
+  showEmpty("Carregando histórico…");
+  if (state.charts.mktDetail) {
+    state.charts.mktDetail.destroy();
+    state.charts.mktDetail = null;
+  }
+
+  const requested = `${key}|${period}`;
+  let pts = [];
+  try {
+    pts = await loadMktHistory(key, period);
+  } catch (e) {
+    console.warn("Histórico indisponível:", key, period, e?.message || e);
+  }
+  if (`${state.mktIndicatorKey}|${state.mktIndicatorPeriod || "1A"}` !== requested) return; // trocou de tela/período
+  if (pts.length < 2) {
+    showEmpty(
+      meta.src === "td" && hasDataProxy()
+        ? "Histórico indisponível agora. Se o servidor de dados ainda não foi atualizado, publique a versão nova do worker."
+        : "Histórico indisponível no momento."
+    );
+    return;
+  }
+  empty?.classList.add("hidden");
+
+  const first = pts[0][1];
+  const last = pts[pts.length - 1][1];
+  const periodChange = meta.unit === "pct" || meta.unit === "pp" ? last - first : ((last - first) / first) * 100;
+  const chgUnit = meta.unit === "pct" || meta.unit === "pp" ? "pp" : "pct";
+  const up = periodChange >= 0;
+  const chEl = document.getElementById("mkt-chart-change");
+  if (chEl) {
+    const realSpanDays = (pts[pts.length - 1][0] - pts[0][0]) / 86400000;
+    const wanted = MKT_PERIOD_DAYS[period];
+    const spanText =
+      !wanted || realSpanDays < wanted * 0.8
+        ? `desde ${new Date(pts[0][0]).toLocaleDateString("pt-BR", { month: "short", year: "numeric", timeZone: "UTC" }).replace(" de ", "/").replace(".", "")}`
+        : MKT_PERIOD_TEXT[period];
+    chEl.textContent = `${fmtMktChange(chgUnit, periodChange)} ${spanText}`;
+    chEl.className = `mkt-chart-change ${Math.abs(periodChange) < 0.005 ? "" : up ? "var-up" : "var-down"}`;
+  }
+  const values = pts.map((p) => p[1]);
+  const gapDays = pts.length > 1 ? (pts[pts.length - 1][0] - pts[0][0]) / 86400000 / (pts.length - 1) : 1;
+  const cadence =
+    meta.freq === "m"
+      ? "Valor de cada mês"
+      : gapDays <= 4
+      ? meta.src === "yahoo" ? "Fechamento de cada pregão" : "Valor de cada dia"
+      : meta.src === "yahoo"
+      ? gapDays <= 10 ? "Fechamento semanal" : "Fechamento mensal"
+      : "Amostras ao longo do período";
+  setText("mkt-chart-range", `${cadence} · máx. ${fmtMktValue(meta.unit, Math.max(...values))} · mín. ${fmtMktValue(meta.unit, Math.min(...values))} no período`);
+
+  const canvas = document.getElementById("mkt-detail-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+  // Troca rápida de período: garante que não sobra gráfico anterior no mesmo canvas
+  Chart.getChart(canvas)?.destroy();
+  state.charts.mktDetail = null;
+  const color = up ? mktCssVar("--green", "#16a34a") : mktCssVar("--red", "#dc2626");
+  const ctx = canvas.getContext("2d");
+  const grad = ctx.createLinearGradient(0, 0, 0, 220);
+  grad.addColorStop(0, up ? "rgba(22, 163, 74, 0.18)" : "rgba(220, 38, 38, 0.16)");
+  grad.addColorStop(1, "rgba(255, 255, 255, 0)");
+  const longRange = (pts[pts.length - 1][0] - pts[0][0]) / 86400000 > 400;
+  state.charts.mktDetail = new Chart(ctx, {
+    type: "line",
+    data: {
+      labels: pts.map((p) =>
+        new Date(p[0]).toLocaleDateString("pt-BR", longRange || meta.freq === "m" ? { month: "short", year: "2-digit", timeZone: "UTC" } : { day: "2-digit", month: "2-digit", timeZone: "UTC" })
+      ),
+      datasets: [{ data: values, borderColor: color, backgroundColor: grad, fill: true, borderWidth: 1.8, pointRadius: 0, pointHoverRadius: 3, tension: 0.15 }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          displayColors: false,
+          callbacks: {
+            title: (items) => new Date(pts[items[0].dataIndex][0]).toLocaleDateString("pt-BR", { timeZone: "UTC", ...(meta.freq === "m" ? { month: "long", year: "numeric" } : {}) }),
+            label: (item) => fmtMktValue(meta.unit, item.raw)
+          }
+        }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 5, maxRotation: 0, color: "#6b7280", font: { size: 10 } } },
+        y: {
+          position: "right",
+          grid: { color: "rgba(229, 231, 235, 0.7)" },
+          ticks: { maxTicksLimit: 5, color: "#6b7280", font: { size: 10 }, callback: (v) => (meta.unit === "pts" || meta.unit === "usd" ? mktNum(v, 0) : mktNum(v, meta.unit === "brl4" ? 2 : 1)) }
+        }
+      }
+    }
+  });
 }
 
 function syncInsightsTogglesUI() {
@@ -7270,14 +7909,42 @@ function initInsightsEngine() {
     });
   });
 
-  document.querySelectorAll("[data-mkt-period]").forEach((btn) => {
+  // Painel Mercado: abrir indicador, ação dos rankings ou a tela de Rankings
+  document.getElementById("mkt-panel-content")?.addEventListener("click", (e) => {
+    const tile = e.target.closest("[data-mkt-open]");
+    if (tile) {
+      state.mktReturnView = "insights-market";
+      openMarketIndicatorView(tile.getAttribute("data-mkt-open"));
+      return;
+    }
+    const row = e.target.closest("[data-mkt-ticker]");
+    if (row) {
+      openAssetDetailView(row.getAttribute("data-mkt-ticker"), "insights-market");
+      return;
+    }
+    if (e.target.closest("[data-mkt-rankings]")) openRankingsHub("acoes", "insights-market");
+  });
+
+  document.getElementById("btn-back-from-indicator")?.addEventListener("click", () => {
+    const back = state.mktReturnView || "insights-market";
+    if (back === "insights-market") renderMarketPanelView();
+    else renderInsightsHub();
+    switchActiveView(back);
+  });
+
+  document.querySelectorAll("[data-mkt-hist]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      state.marketPeriod = btn.getAttribute("data-mkt-period");
-      document.querySelectorAll("[data-mkt-period]").forEach((b) => {
-        b.classList.toggle("active", b.getAttribute("data-mkt-period") === state.marketPeriod);
-      });
-      renderMarketPanelView();
+      state.mktIndicatorPeriod = btn.getAttribute("data-mkt-hist");
+      renderMarketIndicatorView();
     });
+  });
+
+  document.getElementById("toggle-mkt-notify")?.addEventListener("change", (e) => {
+    const idxKey = MKT_INDICATORS[state.mktIndicatorKey]?.idxKey;
+    if (!idxKey) return;
+    state.insightsPrefs.indexAlerts[idxKey] = e.target.checked;
+    saveInsightsPreferences();
+    showToast(e.target.checked ? `Alertas ativados para ${MKT_INDICATORS[state.mktIndicatorKey].label}` : `Alertas desativados para ${MKT_INDICATORS[state.mktIndicatorKey].label}`);
   });
 
   document.getElementById("btn-open-session-closing")?.addEventListener("click", () => {

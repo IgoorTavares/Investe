@@ -898,14 +898,8 @@
           <button type="button" class="market-region-btn" data-market-region="US">EUA</button>
         </div>
 
-        <div class="market-period-pills">
-          <button type="button" class="mkt-period-pill active" data-mkt-period="1D">Hoje</button>
-          <button type="button" class="mkt-period-pill" data-mkt-period="7D">7D</button>
-          <button type="button" class="mkt-period-pill" data-mkt-period="1M">1M</button>
-          <button type="button" class="mkt-period-pill" data-mkt-period="12M">12M</button>
-        </div>
-
-        <div id="market-indices-cards-grid" class="market-indices-grid"></div>
+        <!-- Painel: quadros de indicadores (Brasil ou EUA) + rankings do pregão (Brasil) -->
+        <div id="mkt-panel-content"></div>
 
         <button type="button" id="btn-open-session-closing" class="ins-card ins-closing-banner-btn">
           <div class="ins-icon-text-row">
@@ -982,6 +976,78 @@
               <span class="ios-slider"></span>
             </label>
           </div>
+        </div>
+      </section>
+
+      <!-- SUB-VIEW: DETALHE DE UM INDICADOR DO PAINEL (Ibovespa, Selic, CDI, DI futuro, Dólar, Ouro, S&P 500...) -->
+      <section id="view-insights-indicator" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-indicator" class="back-icon-btn" aria-label="Voltar para Mercado">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <div class="mkt-detail-head">
+            <h1 id="mkt-detail-title" class="insights-main-title">Ibovespa</h1>
+            <p id="mkt-detail-source" class="insights-main-sub">Fonte: B3</p>
+          </div>
+        </div>
+
+        <div class="ins-card mkt-detail-hero">
+          <div id="mkt-detail-value" class="mkt-detail-value">—</div>
+          <div id="mkt-detail-day" class="mkt-detail-day">—</div>
+          <div id="mkt-detail-consulted" class="ins-card-sub">—</div>
+        </div>
+
+        <div class="ins-card mkt-gold-card">
+          <div class="mkt-chart-head">
+            <div id="mkt-chart-label" class="ins-card-sub">—</div>
+            <div id="mkt-chart-change" class="mkt-chart-change">—</div>
+            <div id="mkt-chart-range" class="ins-card-sub">—</div>
+          </div>
+          <div class="mkt-period-row" id="mkt-detail-periods" role="tablist">
+            <button type="button" class="tab-pill" data-mkt-hist="1M">1M</button>
+            <button type="button" class="tab-pill" data-mkt-hist="6M">6M</button>
+            <button type="button" class="tab-pill active" data-mkt-hist="1A">1A</button>
+            <button type="button" class="tab-pill" data-mkt-hist="3A">3A</button>
+            <button type="button" class="tab-pill" data-mkt-hist="5A">5A</button>
+            <button type="button" class="tab-pill" data-mkt-hist="10A">10A</button>
+            <button type="button" class="tab-pill" data-mkt-hist="MAX">Máx</button>
+          </div>
+          <div class="mkt-chart-wrap">
+            <canvas id="mkt-detail-chart"></canvas>
+            <div id="mkt-chart-empty" class="mkt-chart-empty hidden">Carregando histórico…</div>
+          </div>
+          <p id="mkt-chart-note" class="ins-card-sub mkt-chart-note"></p>
+        </div>
+
+        <div id="mkt-detail-session-card" class="ins-card hidden">
+          <div class="ins-card-title" style="margin-bottom: 14px;">Resumo do pregão</div>
+          <div class="idx-session-grid">
+            <div><div class="idx-session-label">Abertura</div><div id="mkt-stat-open" class="idx-session-val">—</div></div>
+            <div><div class="idx-session-label">Fechamento anterior</div><div id="mkt-stat-prev" class="idx-session-val">—</div></div>
+            <div><div class="idx-session-label">Máxima do dia</div><div id="mkt-stat-high" class="idx-session-val">—</div></div>
+            <div><div class="idx-session-label">Mínima do dia</div><div id="mkt-stat-low" class="idx-session-val">—</div></div>
+          </div>
+        </div>
+
+        <div id="mkt-detail-notify-card" class="ins-card hidden">
+          <div class="ins-row-between">
+            <div>
+              <div class="ins-card-title">Avisar variações</div>
+              <div id="mkt-notify-sub" class="ins-card-sub">Notificar quando o índice oscilar</div>
+            </div>
+            <label class="ios-switch" aria-label="Avisar variações deste índice">
+              <input type="checkbox" id="toggle-mkt-notify" checked />
+              <span class="ios-slider"></span>
+            </label>
+          </div>
+        </div>
+
+        <div id="mkt-detail-about" class="ins-card">
+          <div class="ins-card-title" style="margin-bottom: 6px;">O que é</div>
+          <p id="mkt-detail-about-text" class="ins-card-sub" style="font-size: 13px; line-height: 1.5;"></p>
         </div>
       </section>
 
