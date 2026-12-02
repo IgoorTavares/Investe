@@ -2203,6 +2203,7 @@ function switchActiveView(viewId) {
     "tool-renda-fixa",
     "tool-radar",
     "tool-compare",
+    "tool-insiders",
     "menu",
     "account-settings",
     "favorites",
@@ -2225,14 +2226,14 @@ function switchActiveView(viewId) {
   if (viewId === "category-assets") navTarget = "carteira";
   if (viewId === "dividend-agenda") navTarget = ["menu", "insights"].includes(state.agendaReturnView) ? state.agendaReturnView : "home";
   if (viewId === "ranking-detail") navTarget = "rankings";
-  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa", "tool-radar", "tool-compare"].includes(viewId)) {
+  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa", "tool-radar", "tool-compare", "tool-insiders"].includes(viewId)) {
     navTarget = "insights";
   }
   if (viewId === "rankings" && state.rankingReturnView === "insights-market") navTarget = "insights";
   if (viewId === "asset-detail") {
     if (state.detailReturnView === "dividend-agenda") navTarget = "home";
     else if (state.detailReturnView === "ranking-detail") navTarget = "rankings";
-    else if (["insights", "insights-targets", "insights-market", "tool-compare"].includes(state.detailReturnView)) navTarget = "insights";
+    else if (["insights", "insights-targets", "insights-market", "tool-compare", "tool-insiders"].includes(state.detailReturnView)) navTarget = "insights";
     else if (state.detailReturnView === "favorites" || state.detailReturnView === "recommended-portfolios") navTarget = "menu";
     else if (state.detailReturnView === "busca") navTarget = "busca";
     else navTarget = "carteira";
@@ -7632,6 +7633,15 @@ const INSIGHTS_TOOLS = [
     open: () => openRankingsHub("acoes", "insights")
   },
   {
+    key: "diretores",
+    title: "O que os diretores fizeram",
+    text: "Compras e vendas de controladores e diretores das suas empresas nos últimos 12 meses, com dados oficiais da CVM.",
+    chips: ["Últimos 12 meses", "Por empresa", "Dados da CVM"],
+    cta: "Ver as negociações",
+    icon: TOOL_ICON('<circle cx="9" cy="7" r="3.5"></circle><path d="M2.5 20a6.5 6.5 0 0 1 13 0"></path><polyline points="16 11 19 8 22 11"></polyline><line x1="19" y1="8" x2="19" y2="17"></line>'),
+    open: () => openInsidersTool()
+  },
+  {
     key: "calculadoras",
     title: "Calculadoras",
     text: "Faça as contas do seu plano: juros compostos, tempo até a meta e renda com dividendos.",
@@ -9000,6 +9010,389 @@ function initInsightsToolsPhase3() {
   document.getElementById("agenda-earnings-list")?.addEventListener("click", (e) => {
     const row = e.target.closest("[data-earn-ticker]");
     if (row) openAssetDetailView(row.getAttribute("data-earn-ticker"), "dividend-agenda");
+  });
+  initInsidersTool();
+}
+
+/* =====================================================================
+   FASE 4: O que os diretores fizeram (dados abertos da CVM)
+   Formulário "Valores mobiliários negociados e detidos" (art. 11 da Res. CVM 44).
+   O servidor só repassa o .zip anual (~0,7 MB); a leitura dos ~10 MB de CSV é feita aqui.
+   ===================================================================== */
+const INSIDER_TYPES = ["Ações"];
+const INSIDER_CNPJ_KEY = "investe_cnpj_b3_v1";
+const INSIDER_BUY = new Set(["Compra à vista", "Compra à termo", "Compra"]);
+const INSIDER_SELL = new Set(["Venda à vista", "Venda à termo", "Venda"]);
+const INSIDER_GROUPS = [
+  { key: "Controlador ou Vinculado", label: "Controladores" },
+  { key: "Conselho de Administração ou Vinculado", label: "Conselho de administração" },
+  { key: "Diretor ou Vinculado", label: "Diretoria" },
+  { key: "Conselho Fiscal ou Vinculado", label: "Conselho fiscal" },
+  { key: "Órgão Estatutário ou Vinculado", label: "Outros órgãos" },
+  { key: "", label: "A própria empresa" }
+];
+const INSIDER_MAX_TRADES = 40;
+let insiderPicker = null;
+let insiderSource = "carteira";
+const vlmoYears = new Map(); // ano -> Promise<Map(cnpj formatado -> dados da empresa)>
+
+const fmtCnpj = (d) => String(d || "").replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
+const insiderCargoLabel = (k) => INSIDER_GROUPS.find((g) => g.key === k)?.label || k || "Outros";
+const insMoney = (v) => (v >= 1e3 ? mktFmtMoney(v) : `R$ ${mktNum(v || 0, 0)}`);
+const fmtShares = (q) => (q >= 1e6 ? `${mktNum(q / 1e6, 1)} mi` : q >= 1e4 ? `${mktNum(q / 1e3, 1)} mil` : mktNum(q, 0));
+const insMonthLabel = (k) => `${MONTHS_SHORT[Number(k.slice(5, 7)) - 1]}/${k.slice(2, 4)}`;
+
+// Lê um arquivo de dentro de um .zip (sem biblioteca: diretório central + DecompressionStream)
+async function unzipEntry(buf, match) {
+  const dv = new DataView(buf);
+  const u8 = new Uint8Array(buf);
+  let eocd = -1;
+  for (let i = buf.byteLength - 22; i >= Math.max(0, buf.byteLength - 65557); i--) {
+    if (dv.getUint32(i, true) === 0x06054b50) {
+      eocd = i;
+      break;
+    }
+  }
+  if (eocd < 0) throw new Error("zip inválido");
+  const count = dv.getUint16(eocd + 10, true);
+  let p = dv.getUint32(eocd + 16, true);
+  for (let n = 0; n < count; n++) {
+    if (dv.getUint32(p, true) !== 0x02014b50) break;
+    const method = dv.getUint16(p + 10, true);
+    const csize = dv.getUint32(p + 20, true);
+    const nameLen = dv.getUint16(p + 28, true);
+    const extraLen = dv.getUint16(p + 30, true);
+    const commentLen = dv.getUint16(p + 32, true);
+    const localOff = dv.getUint32(p + 42, true);
+    const name = new TextDecoder().decode(u8.subarray(p + 46, p + 46 + nameLen));
+    p += 46 + nameLen + extraLen + commentLen;
+    if (!match(name)) continue;
+    const start = localOff + 30 + dv.getUint16(localOff + 26, true) + dv.getUint16(localOff + 28, true);
+    const data = u8.subarray(start, start + csize);
+    if (method === 0) return data;
+    if (method !== 8 || typeof DecompressionStream === "undefined") throw new Error("descompactação não suportada");
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  return null;
+}
+
+// Guarda, por empresa, a versão mais nova de cada mês e só as compras/vendas de ações e units dela mesma
+function parseVlmo(text) {
+  const byCnpj = new Map();
+  let pos = text.indexOf("\n") + 1; // pula o cabeçalho
+  while (pos > 0 && pos < text.length) {
+    let end = text.indexOf("\n", pos);
+    if (end < 0) end = text.length;
+    const line = text.slice(pos, end).replace(/\r$/, "");
+    pos = end + 1;
+    const c = line.split(";");
+    if (c.length !== 17) continue;
+    let co = byCnpj.get(c[0]);
+    if (!co) {
+      co = { name: c[1], refs: new Map(), rows: [] };
+      byCnpj.set(c[0], co);
+    }
+    const ref = c[2].slice(0, 7);
+    const ver = Number(c[3]) || 1;
+    if ((co.refs.get(ref) || 0) < ver) co.refs.set(ref, ver);
+    if (c[4] !== "Companhia" || (c[10] !== "Ações" && c[10] !== "Units")) continue;
+    const buy = INSIDER_BUY.has(c[7]);
+    if (!buy && !INSIDER_SELL.has(c[7])) continue;
+    const qty = Number(c[14]) || 0;
+    const price = Number(c[15]) || 0;
+    const vol = Number(c[16]) || qty * price;
+    if (!(vol > 0)) continue;
+    co.rows.push({ ref, ver, cargo: c[6], buy, cls: c[11], date: c[13] || `${ref}-01`, qty, vol, key: line });
+  }
+  return byCnpj;
+}
+
+function insiderOldWorkerError() {
+  const e = new Error("servidor de dados sem o endpoint da CVM");
+  e.code = "old-worker";
+  return e;
+}
+
+function loadVlmoYear(ano) {
+  if (!vlmoYears.has(ano)) {
+    const p = (async () => {
+      const res = await fetchWithTimeout(`${dataProxyBase}/cvm-vlmo?ano=${ano}`, {}, 60000);
+      if (res.status === 404) {
+        const j = await res.json().catch(() => ({}));
+        if (/endpoint/i.test(j?.error || "")) throw insiderOldWorkerError();
+        return new Map(); // ano ainda sem arquivo (começo de janeiro)
+      }
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const bytes = await unzipEntry(await res.arrayBuffer(), (n) => /_con_\d{4}\.csv$/i.test(n));
+      if (!bytes) throw new Error("arquivo da CVM sem a tabela de negociações");
+      return parseVlmo(new TextDecoder("windows-1252").decode(bytes));
+    })();
+    p.catch(() => vlmoYears.delete(ano));
+    vlmoYears.set(ano, p);
+  }
+  return vlmoYears.get(ano);
+}
+
+// CNPJ de cada ticker (B3), guardado no aparelho: quase nunca muda
+async function lookupCnpjs(tickers) {
+  let cache = {};
+  try {
+    cache = JSON.parse(localStorage.getItem(INSIDER_CNPJ_KEY) || "{}") || {};
+  } catch (e) {}
+  const need = tickers.filter((t) => !cache[t] || (!cache[t].cnpj && Date.now() - cache[t].at > 86400000));
+  let answered = !need.length;
+  for (let i = 0; i < need.length; i += 10) {
+    const batch = need.slice(i, i + 10);
+    const j = await proxyFetch("/empresas", { tickers: batch.join(",") }, 60000);
+    if (!j?.results) continue;
+    answered = true;
+    batch.forEach((t) => {
+      if (t in j.results) cache[t] = { at: Date.now(), cnpj: j.results[t]?.cnpj || "", nome: j.results[t]?.nome || "" };
+    });
+  }
+  if (!answered && !tickers.some((t) => cache[t])) throw insiderOldWorkerError();
+  safeLocalSet(INSIDER_CNPJ_KEY, JSON.stringify(cache));
+  return cache;
+}
+
+function buildInsiderResult(ticker, info, years) {
+  if (!info?.cnpj) return { ticker, missing: "Não encontramos esta empresa na B3 (FIIs, ETFs e BDRs não entram neste formulário)." };
+  const parts = years.map((m) => m.get(fmtCnpj(info.cnpj))).filter(Boolean);
+  if (!parts.length) return { ticker, nome: info.nome, missing: "A empresa não enviou este formulário à CVM no período." };
+  const maxVer = new Map();
+  parts.forEach((p) => p.refs.forEach((v, r) => maxVer.set(r, Math.max(maxVer.get(r) || 0, v))));
+  const endRef = [...maxVer.keys()].sort().pop();
+  const months = [];
+  let [y, m] = endRef.split("-").map(Number);
+  for (let i = 0; i < 12; i++) {
+    months.unshift(`${y}-${String(m).padStart(2, "0")}`);
+    m -= 1;
+    if (!m) {
+      m = 12;
+      y -= 1;
+    }
+  }
+  const inWindow = new Set(months);
+  const seen = new Set(); // o arquivo da CVM repete algumas linhas idênticas
+  const rows = [];
+  parts.forEach((p) =>
+    p.rows.forEach((r) => {
+      if (!inWindow.has(r.ref) || r.ver !== maxVer.get(r.ref) || seen.has(r.key)) return;
+      seen.add(r.key);
+      rows.push(r);
+    })
+  );
+  const byMonth = new Map(months.map((k) => [k, { buy: 0, sell: 0 }]));
+  const groups = new Map();
+  const agg = new Map();
+  let buy = 0;
+  let sell = 0;
+  rows.forEach((r) => {
+    const side = r.buy ? "buy" : "sell";
+    byMonth.get(r.ref)[side] += r.vol;
+    if (r.buy) buy += r.vol;
+    else sell += r.vol;
+    const g = groups.get(r.cargo) || { buy: 0, sell: 0 };
+    g[side] += r.vol;
+    groups.set(r.cargo, g);
+    // Negociações do mesmo dia, cargo, lado e classe viram uma linha só
+    const k = `${r.date}|${r.cargo}|${side}|${r.cls}`;
+    const a = agg.get(k) || { date: r.date, cargo: r.cargo, buy: r.buy, cls: r.cls, qty: 0, vol: 0 };
+    a.qty += r.qty;
+    a.vol += r.vol;
+    agg.set(k, a);
+  });
+  return {
+    ticker,
+    nome: parts[0].name || info.nome,
+    endRef,
+    months: months.map((k) => ({ k, ...byMonth.get(k) })),
+    groups,
+    buy,
+    sell,
+    net: buy - sell,
+    trades: [...agg.values()].sort((a, b) => b.date.localeCompare(a.date) || b.vol - a.vol)
+  };
+}
+
+function setInsiderSource(src) {
+  insiderSource = src;
+  document.querySelectorAll("[data-insider-source]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-insider-source") === src));
+  insiderPicker.set(src === "carteira" ? portfolioTickersOf(INSIDER_TYPES) : []);
+}
+
+function openInsidersTool(returnTo = "insights") {
+  state.toolReturnView = returnTo;
+  setInsiderSource("carteira");
+  document.getElementById("insider-result").classList.add("hidden");
+  switchActiveView("tool-insiders");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (insiderPicker.list.length) runInsiders();
+}
+
+function renderInsidersMessage(msg) {
+  document.getElementById("insider-summary").innerHTML = `<p class="ins-card-sub">${escapeHtml(msg)}</p>`;
+  document.getElementById("insider-list").innerHTML = "";
+  document.getElementById("insider-notes").textContent = "";
+  document.getElementById("insider-result").classList.remove("hidden");
+}
+
+async function runInsiders() {
+  const tickers = insiderPicker.list.slice();
+  if (!tickers.length) {
+    showToast("Escolha pelo menos uma empresa.");
+    return;
+  }
+  if (!hasDataProxy()) {
+    renderInsidersMessage("Esta ferramenta precisa do servidor de dados (Cloudflare Worker) configurado.");
+    return;
+  }
+  const btn = document.getElementById("btn-run-insiders");
+  btn.disabled = true;
+  btn.textContent = "Buscando dados da CVM…";
+  try {
+    const cnpjs = await lookupCnpjs(tickers);
+    const ano = new Date().getFullYear();
+    const years = await Promise.all([loadVlmoYear(ano), loadVlmoYear(ano - 1)]);
+    if (!years[0].size) years.push(await loadVlmoYear(ano - 2)); // começo do ano: arquivo novo ainda vazio
+    renderInsidersResult(tickers.map((t) => buildInsiderResult(t, cnpjs[t], years)));
+  } catch (e) {
+    console.warn("Negociações da CVM indisponíveis:", e?.message || e);
+    renderInsidersMessage(
+      e?.code === "old-worker"
+        ? "Para ver as negociações, publique a versão nova do servidor de dados (worker) que acompanha esta atualização."
+        : "Não foi possível baixar os dados da CVM agora. Tente de novo em alguns minutos."
+    );
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Ver as negociações";
+  }
+}
+
+function insiderCardHTML(r) {
+  const head = `
+    <button type="button" class="dir-head" data-insider-ticker="${escapeHtml(r.ticker)}">
+      <span class="dir-name"><span class="dir-ticker">${escapeHtml(r.ticker)}</span><span class="ins-card-sub">${escapeHtml(r.nome || "")}</span></span>
+      ${r.missing ? "" : `<span class="dir-verdict ${r.net > 0 ? "up" : r.net < 0 ? "down" : "flat"}">${r.buy + r.sell === 0 ? "Sem negociações" : r.net > 0 ? "Mais compras" : r.net < 0 ? "Mais vendas" : "Equilibrado"}</span>`}
+    </button>`;
+  if (r.missing) return `<div class="ins-card dir-card">${head}<p class="ins-card-sub">${escapeHtml(r.missing)}</p></div>`;
+
+  const totals = `
+    <div class="dir-totals">
+      <div><span class="dir-tot-label">Compraram</span><span class="dir-tot-val var-up">${insMoney(r.buy)}</span></div>
+      <div><span class="dir-tot-label">Venderam</span><span class="dir-tot-val var-down">${insMoney(r.sell)}</span></div>
+      <div><span class="dir-tot-label">Saldo</span><span class="dir-tot-val ${r.net > 0 ? "var-up" : r.net < 0 ? "var-down" : ""}">${r.net > 0 ? "+" : r.net < 0 ? "−" : ""}${insMoney(Math.abs(r.net))}</span></div>
+    </div>`;
+  if (!r.trades.length) {
+    return `<div class="ins-card dir-card">${head}${totals}<p class="ins-card-sub">Nenhuma compra ou venda de ações informada entre ${insMonthLabel(r.months[0].k)} e ${insMonthLabel(r.endRef)}.</p></div>`;
+  }
+
+  const maxM = Math.max(1, ...r.months.map((m) => Math.max(m.buy, m.sell)));
+  const h = (v) => (v > 0 ? Math.max(4, Math.round((v / maxM) * 100)) : 0);
+  const monthsHTML = r.months
+    .map(
+      (m) => `
+      <div class="dir-mcol" title="${insMonthLabel(m.k)}: compras ${insMoney(m.buy)} · vendas ${insMoney(m.sell)}">
+        <div class="dir-mtop"><i class="dir-mbuy" style="height:${h(m.buy)}%"></i></div>
+        <div class="dir-mbot"><i class="dir-msell" style="height:${h(m.sell)}%"></i></div>
+        <span class="dir-mlabel">${MONTHS_SHORT[Number(m.k.slice(5, 7)) - 1]}</span>
+      </div>`
+    )
+    .join("");
+
+  const maxG = Math.max(1, ...[...r.groups.values()].map((g) => Math.max(g.buy, g.sell)));
+  const w = (v) => (v > 0 ? Math.max(3, Math.round((v / maxG) * 100)) : 0);
+  const groupsHTML = INSIDER_GROUPS.filter((g) => r.groups.has(g.key))
+    .map((g) => {
+      const v = r.groups.get(g.key);
+      return `
+      <div class="dir-group">
+        <span class="dir-glabel">${g.label}</span>
+        <div class="dir-gbar"><i class="buy" style="width:${w(v.buy)}%"></i><em>${v.buy ? insMoney(v.buy) : "—"}</em></div>
+        <div class="dir-gbar"><i class="sell" style="width:${w(v.sell)}%"></i><em>${v.sell ? insMoney(v.sell) : "—"}</em></div>
+      </div>`;
+    })
+    .join("");
+
+  const tradesHTML = r.trades
+    .slice(0, INSIDER_MAX_TRADES)
+    .map((t) => {
+      const [yy, mm, dd] = t.date.split("-");
+      const avg = t.qty > 0 ? t.vol / t.qty : 0;
+      return `
+      <div class="dir-trade">
+        <span class="dir-tdate">${dd}/${mm}/${yy.slice(2)}</span>
+        <span class="dir-tmain">
+          <span class="dir-tline"><span class="${t.buy ? "var-up" : "var-down"}">${t.buy ? "Compra" : "Venda"}</span> · ${escapeHtml(insiderCargoLabel(t.cargo))}</span>
+          <small>${fmtShares(t.qty)} ${escapeHtml(t.cls || "")}${avg > 0 ? ` a R$ ${mktNum(avg, 2)}` : ""}</small>
+        </span>
+        <span class="dir-tvol">${insMoney(t.vol)}</span>
+      </div>`;
+    })
+    .join("");
+
+  return `
+    <div class="ins-card dir-card">
+      ${head}
+      ${totals}
+      <div class="dir-section-label">Mês a mês <span>(compras acima, vendas abaixo)</span></div>
+      <div class="dir-months">${monthsHTML}</div>
+      <div class="dir-section-label">Quem negociou</div>
+      <div class="dir-groups">
+        <div class="dir-group dir-group-head"><span></span><span>Compras</span><span>Vendas</span></div>
+        ${groupsHTML}
+      </div>
+      <details class="tool-details dir-trades">
+        <summary>Ver as negociações (${r.trades.length})</summary>
+        <div class="dir-trade-list">${tradesHTML}</div>
+        ${r.trades.length > INSIDER_MAX_TRADES ? `<p class="ins-card-sub">Mostrando as ${INSIDER_MAX_TRADES} mais recentes.</p>` : ""}
+      </details>
+      <p class="ins-card-sub dir-period">De ${insMonthLabel(r.months[0].k)} a ${insMonthLabel(r.endRef)} (último mês enviado à CVM)</p>
+    </div>`;
+}
+
+function renderInsidersResult(results) {
+  const ok = results.filter((r) => !r.missing);
+  const buyers = ok.filter((r) => r.net > 0);
+  const sellers = ok.filter((r) => r.net < 0);
+  const quiet = ok.filter((r) => r.buy + r.sell === 0);
+  const names = (list) => list.map((r) => escapeHtml(r.ticker)).join(", ");
+  document.getElementById("insider-summary").innerHTML = `
+    <div class="ins-card-title">Resumo de 12 meses</div>
+    <div class="ins-card-sub" style="margin-bottom: 12px;">${ok.length} ${ok.length === 1 ? "empresa analisada" : "empresas analisadas"}</div>
+    <div class="dir-summary">
+      <div class="dir-sum-item up"><span class="dir-sum-num">${buyers.length}</span><span class="dir-sum-label">com mais compras</span><span class="dir-sum-list">${names(buyers) || "—"}</span></div>
+      <div class="dir-sum-item down"><span class="dir-sum-num">${sellers.length}</span><span class="dir-sum-label">com mais vendas</span><span class="dir-sum-list">${names(sellers) || "—"}</span></div>
+      <div class="dir-sum-item"><span class="dir-sum-num">${quiet.length}</span><span class="dir-sum-label">sem negociações</span><span class="dir-sum-list">${names(quiet) || "—"}</span></div>
+    </div>`;
+  // Primeiro quem mais movimentou
+  const order = results.slice().sort((a, b) => (b.missing ? -1 : b.buy + b.sell) - (a.missing ? -1 : a.buy + a.sell));
+  document.getElementById("insider-list").innerHTML = order.map(insiderCardHTML).join("");
+  document.getElementById("insider-notes").textContent =
+    "Fonte: CVM, Dados Abertos — formulário de valores mobiliários negociados e detidos (art. 11 da Resolução CVM 44), versão mais recente de cada mês. As empresas enviam até o dia 10 do mês seguinte, por isso os dados chegam com 1 a 2 meses de atraso. Contam só compras e vendas de ações e units da própria empresa; planos de remuneração, empréstimos de ações, doações e heranças ficam de fora. \"Vinculado\" inclui cônjuges, dependentes e empresas ligadas a essas pessoas. Venda de diretor também pode ser planejamento pessoal: use como informação, não como recomendação.";
+  document.getElementById("insider-result").classList.remove("hidden");
+}
+
+function initInsidersTool() {
+  insiderPicker = createTickerPicker({
+    input: "insider-ticker-input",
+    suggest: "insider-suggestions",
+    chips: "insider-chips",
+    max: 10,
+    filter: (type) => INSIDER_TYPES.includes(type),
+    emptyText: () => (insiderSource === "carteira" ? "Sua carteira não tem ações. Escolha as empresas." : "Nenhuma empresa escolhida.")
+  });
+  document.querySelectorAll("[data-insider-source]").forEach((b) => b.addEventListener("click", () => setInsiderSource(b.getAttribute("data-insider-source"))));
+  document.getElementById("btn-run-insiders")?.addEventListener("click", runInsiders);
+  document.getElementById("insider-list")?.addEventListener("click", (e) => {
+    const head = e.target.closest("[data-insider-ticker]");
+    if (head) openAssetDetailView(head.getAttribute("data-insider-ticker"), "tool-insiders");
+  });
+  document.getElementById("btn-back-from-insiders")?.addEventListener("click", () => {
+    const v = state.toolReturnView || "insights";
+    if (v === "insights") renderInsightsHub();
+    switchActiveView(v);
   });
 }
 
