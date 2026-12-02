@@ -2199,6 +2199,8 @@ function switchActiveView(viewId) {
     "insights-index-detail",
     "insights-indicator",
     "insights-targets",
+    "tool-simulator",
+    "tool-renda-fixa",
     "menu",
     "account-settings",
     "favorites",
@@ -2219,9 +2221,9 @@ function switchActiveView(viewId) {
 
   let navTarget = viewId;
   if (viewId === "category-assets") navTarget = "carteira";
-  if (viewId === "dividend-agenda") navTarget = state.agendaReturnView === "menu" ? "menu" : "home";
+  if (viewId === "dividend-agenda") navTarget = ["menu", "insights"].includes(state.agendaReturnView) ? state.agendaReturnView : "home";
   if (viewId === "ranking-detail") navTarget = "rankings";
-  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets"].includes(viewId)) {
+  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa"].includes(viewId)) {
     navTarget = "insights";
   }
   if (viewId === "rankings" && state.rankingReturnView === "insights-market") navTarget = "insights";
@@ -2244,6 +2246,8 @@ function switchActiveView(viewId) {
   ].includes(viewId)) {
     navTarget = "menu";
   }
+  if (["calculators", "calculator-detail"].includes(viewId) && state.calcReturnView === "insights") navTarget = "insights";
+  if (viewId === "rankings" && state.rankingReturnView === "insights") navTarget = "insights";
 
   document.querySelectorAll("[data-view]").forEach((b) => {
     b.classList.toggle("active", b.getAttribute("data-view") === navTarget);
@@ -2425,8 +2429,11 @@ function openCalculatorDetail(calcType) {
     "primeiro-milhao": "Meu Primeiro Milhão",
     "juros-simples": "Juros Simples",
     "juros-compostos": "Juros Compostos",
-    "porcentagem": "Porcentagem"
+    "porcentagem": "Porcentagem",
+    "meta": "Tempo até a meta",
+    "renda-dividendos": "Renda com dividendos"
   };
+  if (calcType === "renda-dividendos") renderRendaDividendosHint();
 
   document.getElementById("calc-detail-title").textContent = titles[calcType] || "Calculadora";
   document.querySelectorAll(".calc-pane").forEach((p) => p.classList.add("hidden"));
@@ -5579,6 +5586,7 @@ function initEventListeners() {
       } else if (tool === "rankings") {
         openRankingsHub("acoes", "menu");
       } else if (tool === "calculadoras") {
+        state.calcReturnView = "menu";
         switchActiveView("calculators");
       } else if (tool === "guia") {
         switchActiveView("beginner-guide");
@@ -5591,6 +5599,11 @@ function initEventListeners() {
     btn.addEventListener("click", () => {
       switchActiveView("menu");
     });
+  });
+
+  // Calculadoras abrem pelo Menu ou pelo carrossel do Insights: volta para onde veio
+  document.getElementById("btn-back-from-calculators")?.addEventListener("click", () => {
+    switchActiveView(state.calcReturnView || "menu");
   });
 
   document.getElementById("btn-open-all-news-home")?.addEventListener("click", () => {
@@ -6719,6 +6732,7 @@ function getTargetRowsData() {
 }
 
 function renderInsightsHub() {
+  renderToolsCarousel();
   syncInsightsTogglesUI();
   updatePushStatusBanner();
 
@@ -7552,6 +7566,845 @@ async function renderMarketIndicatorView() {
   });
 }
 
+/* =====================================================================
+   FERRAMENTAS DO INSIGHTS: carrossel, Quanto teria rendido/hoje, Renda fixa
+   ===================================================================== */
+const fmtToolPct = (v) => `${mktNum(Number(v) || 0, 2)}%`;
+const TOOL_ICON = (paths) =>
+  `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${paths}</svg>`;
+
+const INSIGHTS_TOOLS = [
+  {
+    key: "rendido",
+    title: "Quanto teria rendido?",
+    text: "Veja quanto as suas ações, ou as que você escolher, teriam rendido desde 2011, contra o CDI e o Ibovespa.",
+    chips: ["Suas ações", "Seus filtros", "Desde 2011"],
+    cta: "Simular agora",
+    icon: TOOL_ICON('<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline><polyline points="16 7 22 7 22 13"></polyline>'),
+    open: () => openSimulatorTool("rendido")
+  },
+  {
+    key: "hoje",
+    title: "Quanto teria hoje",
+    text: "Quanto valeria hoje um valor aplicado numa ação no passado, comparado com CDI, Ibovespa e inflação.",
+    chips: ["Com dividendos", "Contra o CDI", "Contra a inflação"],
+    cta: "Fazer a conta",
+    icon: TOOL_ICON('<circle cx="12" cy="12" r="9"></circle><polyline points="12 7 12 12 15 14"></polyline>'),
+    open: () => openSimulatorTool("hoje")
+  },
+  {
+    key: "agenda",
+    title: "Agenda da bolsa",
+    text: "Datas com e pagamentos de proventos das empresas e fundos, mês a mês.",
+    chips: ["Datas com", "Pagamentos", "Ações e FIIs"],
+    cta: "Ver a agenda",
+    icon: TOOL_ICON('<rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line>'),
+    open: () => openDividendAgendaView("Ações", "insights")
+  },
+  {
+    key: "renda-fixa",
+    title: "Renda fixa",
+    text: "CDB, LCI, Tesouro prefixado, IPCA+ e poupança lado a lado, já sem imposto.",
+    chips: ["IR", "IOF", "Poupança"],
+    cta: "Comparar aplicações",
+    icon: TOOL_ICON('<polygon points="12 2 2 7 22 7 12 2"></polygon><line x1="6" y1="7" x2="6" y2="18"></line><line x1="10" y1="7" x2="10" y2="18"></line><line x1="14" y1="7" x2="14" y2="18"></line><line x1="18" y1="7" x2="18" y2="18"></line><line x1="3" y1="21" x2="21" y2="21"></line>'),
+    open: () => openRendaFixaTool()
+  },
+  {
+    key: "rankings",
+    title: "Rankings",
+    text: "As melhores empresas por dividendos, lucro, rentabilidade e valor, com dados reais.",
+    chips: ["Ações", "FIIs", "Tesouro"],
+    cta: "Ver os rankings",
+    icon: TOOL_ICON('<line x1="18" y1="20" x2="18" y2="10"></line><line x1="12" y1="20" x2="12" y2="4"></line><line x1="6" y1="20" x2="6" y2="14"></line>'),
+    open: () => openRankingsHub("acoes", "insights")
+  },
+  {
+    key: "calculadoras",
+    title: "Calculadoras",
+    text: "Faça as contas do seu plano: juros compostos, tempo até a meta e renda com dividendos.",
+    chips: ["Juros compostos", "Tempo até a meta", "Renda com dividendos"],
+    cta: "Fazer as contas",
+    icon: TOOL_ICON('<rect x="4" y="2" width="16" height="20" rx="2"></rect><line x1="8" y1="6" x2="16" y2="6"></line><line x1="8" y1="11" x2="8" y2="11.01"></line><line x1="12" y1="11" x2="12" y2="11.01"></line><line x1="16" y1="11" x2="16" y2="11.01"></line><line x1="8" y1="15" x2="8" y2="15.01"></line><line x1="12" y1="15" x2="12" y2="15.01"></line><line x1="16" y1="15" x2="16" y2="18"></line><line x1="8" y1="18" x2="12" y2="18"></line>'),
+    open: () => {
+      state.calcReturnView = "insights";
+      switchActiveView("calculators");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
+  }
+];
+
+const toolsCarousel = { index: 0, paused: false, lastTouch: 0, timer: null };
+
+function renderToolsCarousel() {
+  const track = document.getElementById("tools-carousel-track");
+  if (!track) return;
+  if (!track.children.length) {
+    track.innerHTML = INSIGHTS_TOOLS.map(
+      (t, i) => `
+      <article class="tool-slide" data-tool-index="${i}" aria-label="${i + 1} de ${INSIGHTS_TOOLS.length}">
+        <div class="tool-slide-top">
+          <span class="tool-slide-pill">Ferramenta</span>
+          <span class="tool-slide-icon">${t.icon}</span>
+        </div>
+        <h3 class="tool-slide-title">${t.title}</h3>
+        <p class="tool-slide-text">${t.text}</p>
+        <div class="tool-slide-chips">${t.chips.map((c) => `<span>${c}</span>`).join("")}</div>
+        <button type="button" class="tool-slide-cta" data-tool-open="${t.key}">${t.cta} →</button>
+      </article>`
+    ).join("");
+  }
+  updateToolsCarouselCount();
+  if (!toolsCarousel.timer) {
+    // Avança sozinho a cada 7 s (para quando a pessoa mexe, pausa ou sai da tela)
+    toolsCarousel.timer = setInterval(() => {
+      const active = document.getElementById("view-insights")?.classList.contains("active");
+      if (!active || toolsCarousel.paused || document.hidden || Date.now() - toolsCarousel.lastTouch < 12000) return;
+      goToToolSlide(toolsCarousel.index + 1);
+    }, 7000);
+  }
+}
+
+function updateToolsCarouselCount() {
+  const el = document.getElementById("tools-carousel-count");
+  if (el) el.textContent = `${toolsCarousel.index + 1}/${INSIGHTS_TOOLS.length}`;
+}
+
+function goToToolSlide(i) {
+  const track = document.getElementById("tools-carousel-track");
+  if (!track) return;
+  const n = INSIGHTS_TOOLS.length;
+  toolsCarousel.index = ((i % n) + n) % n;
+  track.scrollTo({ left: track.clientWidth * toolsCarousel.index, behavior: "smooth" });
+  updateToolsCarouselCount();
+}
+
+/* ---------- Dados mensais (cache de 6 h na memória) ---------- */
+const toolDataCache = new Map();
+async function toolCached(key, loader, ttlMs = 6 * 60 * 60 * 1000) {
+  const hit = toolDataCache.get(key);
+  if (hit && Date.now() - hit.at < ttlMs) return hit.value;
+  const value = await loader();
+  if (value) toolDataCache.set(key, { at: Date.now(), value });
+  return value;
+}
+
+const monthKeyOf = (ms) => {
+  const d = new Date(ms + 12 * 3600000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}`;
+};
+const monthLabel = (key) => {
+  const [y, m] = key.split("-").map(Number);
+  return `${["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"][m - 1]}/${y}`;
+};
+function monthRange(fromKey, toKey) {
+  const out = [];
+  let [y, m] = fromKey.split("-").map(Number);
+  const [ty, tm] = toKey.split("-").map(Number);
+  while (y < ty || (y === ty && m <= tm)) {
+    out.push(`${y}-${String(m).padStart(2, "0")}`);
+    m++;
+    if (m > 12) {
+      m = 1;
+      y++;
+    }
+  }
+  return out;
+}
+const prevMonthKey = (key) => {
+  let [y, m] = key.split("-").map(Number);
+  m--;
+  if (m < 1) {
+    m = 12;
+    y--;
+  }
+  return `${y}-${String(m).padStart(2, "0")}`;
+};
+
+// Fechamento de cada mês: { "2020-01": {close, adj} }
+function loadMonthlyYahoo(symbol) {
+  return toolCached(`y:${symbol}`, async () => {
+    const r = await fetchYahooChart(symbol, "range=max&interval=1mo", 15000);
+    const ts = r?.timestamp || [];
+    const closes = r?.indicators?.quote?.[0]?.close || [];
+    const adj = r?.indicators?.adjclose?.[0]?.adjclose || [];
+    const map = {};
+    ts.forEach((t, i) => {
+      const c = closes[i];
+      if (typeof c === "number" && c > 0) map[monthKeyOf(t * 1000)] = { close: c, adj: typeof adj[i] === "number" && adj[i] > 0 ? adj[i] : c };
+    });
+    return Object.keys(map).length ? map : null;
+  });
+}
+
+// Taxa de cada mês (% no mês) de uma série do Banco Central: { "2020-01": 0.38 }
+function loadMonthlyBcb(sgs) {
+  return toolCached(`b:${sgs}`, async () => {
+    const pts = await fetchBcbRange(sgs, Date.UTC(1995, 0, 1));
+    const map = {};
+    pts.forEach(([t, v]) => (map[monthKeyOf(t)] = v));
+    return Object.keys(map).length ? map : null;
+  });
+}
+
+// Valor mês a mês, preenchendo meses sem negócio com o último conhecido
+function seriesOnMonths(map, months, field) {
+  let last = null;
+  return months.map((k) => {
+    const v = map?.[k];
+    if (v !== undefined && v !== null) last = typeof v === "object" ? v[field] : v;
+    return last;
+  });
+}
+
+/* ---------- Quanto teria rendido / Quanto teria hoje ---------- */
+const simState = { mode: "hoje", source: "carteira", tickers: [] };
+
+function simEligibleType(type) {
+  return type !== "Tesouro Direto";
+}
+
+function simPortfolioTickers() {
+  try {
+    return getConsolidatedPositions()
+      .filter((p) => simEligibleType(p.type) && !isTesouroTicker(p.ticker))
+      .map((p) => p.ticker)
+      .slice(0, 12);
+  } catch (e) {
+    return [];
+  }
+}
+
+function openSimulatorTool(mode, returnTo = "insights") {
+  simState.mode = mode;
+  state.toolReturnView = returnTo;
+  const isRendido = mode === "rendido";
+  document.getElementById("sim-title").textContent = isRendido ? "Quanto teria rendido?" : "Quanto teria hoje?";
+  document.getElementById("sim-sub").textContent = isRendido
+    ? "Um grupo de ações desde a data escolhida, contra o CDI e o Ibovespa"
+    : "Um valor aplicado no passado, comparado com CDI, Ibovespa e inflação";
+  document.getElementById("sim-source-seg").classList.toggle("hidden", !isRendido);
+  document.getElementById("sim-ticker-label").textContent = isRendido ? "Ativos (até 12, divididos em partes iguais)" : "Ativo";
+
+  const now = new Date();
+  const startInput = document.getElementById("sim-start");
+  startInput.max = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  startInput.min = "1995-01";
+  startInput.value = isRendido ? "2011-01" : `${now.getFullYear() - 5}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+
+  if (isRendido) {
+    simState.source = "carteira";
+    simState.tickers = simPortfolioTickers();
+  } else {
+    simState.tickers = simState.tickers.slice(0, 1);
+    if (!simState.tickers.length) simState.tickers = simPortfolioTickers().slice(0, 1); // começa com uma ação da carteira
+  }
+  document.querySelectorAll("[data-sim-source]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-sim-source") === simState.source));
+  renderSimChips();
+  document.getElementById("sim-result").classList.add("hidden");
+  switchActiveView("tool-simulator");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function renderSimChips() {
+  const box = document.getElementById("sim-chips");
+  if (!box) return;
+  box.innerHTML = simState.tickers.length
+    ? simState.tickers
+        .map((t) => `<span class="sim-chip">${escapeHtml(t)}<button type="button" data-sim-remove="${escapeHtml(t)}" aria-label="Remover ${escapeHtml(t)}">×</button></span>`)
+        .join("")
+    : `<span class="ins-card-sub">${simState.mode === "rendido" && simState.source === "carteira" ? "Sua carteira não tem ações para simular. Escolha os ativos." : "Nenhum ativo escolhido."}</span>`;
+}
+
+function addSimTicker(ticker) {
+  const t = String(ticker || "").toUpperCase();
+  if (!t) return;
+  if (simState.mode === "hoje") simState.tickers = [t];
+  else if (!simState.tickers.includes(t)) {
+    if (simState.tickers.length >= 12) {
+      showToast("No máximo 12 ativos por simulação.");
+      return;
+    }
+    simState.tickers.push(t);
+  }
+  renderSimChips();
+}
+
+function renderSimSuggestions(query) {
+  const box = document.getElementById("sim-suggestions");
+  if (!box) return;
+  const q = String(query || "").trim();
+  if (q.length < 2) {
+    box.classList.add("hidden");
+    return;
+  }
+  const matches = searchAssets(q, { limit: 8 }).filter((m) => simEligibleType(m.type) && !isTesouroTicker(m.ticker));
+  if (!matches.length) {
+    box.classList.add("hidden");
+    return;
+  }
+  box.innerHTML = matches
+    .map(
+      (m) => `
+      <div class="suggestion-item" data-sim-pick="${escapeHtml(m.ticker)}">
+        <span>${escapeHtml(m.ticker)} • ${escapeHtml(m.name || "")}</span>
+        <span class="muted-sub">${escapeHtml(m.type || "")}</span>
+      </div>`
+    )
+    .join("");
+  box.classList.remove("hidden");
+}
+
+function simYahooSymbol(ticker) {
+  const type = getAssetInfo(ticker).type;
+  if (type === "Criptomoedas") return { symbol: `${ticker}-USD`, usd: true };
+  const sym = yahooSymbolFor(ticker, type);
+  return sym ? { symbol: sym, usd: isUsdType(type) } : null;
+}
+
+async function runSimulation() {
+  const tickers = simState.tickers.slice();
+  if (!tickers.length) {
+    showToast(simState.mode === "hoje" ? "Escolha um ativo para simular." : "Escolha pelo menos um ativo.");
+    return;
+  }
+  const amount = parsePtNumber(document.getElementById("sim-amount").value);
+  if (!(amount > 0)) {
+    showToast("Informe o valor aplicado.");
+    return;
+  }
+  const startKey = document.getElementById("sim-start").value;
+  if (!/^\d{4}-\d{2}$/.test(startKey)) {
+    showToast("Escolha o mês de início.");
+    return;
+  }
+  const withDiv = document.getElementById("sim-dividends").checked;
+  const btn = document.getElementById("btn-run-sim");
+  btn.disabled = true;
+  btn.textContent = "Buscando histórico…";
+
+  try {
+    const nowKey = monthKeyOf(Date.now());
+    const baseKey = prevMonthKey(startKey); // aplica no começo do mês = fechamento do mês anterior
+    const months = monthRange(baseKey, nowKey);
+
+    const [cdi, ipca, ibov, fx] = await Promise.all([
+      loadMonthlyBcb(4391).catch(() => null),
+      loadMonthlyBcb(433).catch(() => null),
+      loadMonthlyYahoo("^BVSP").catch(() => null),
+      tickers.some((t) => simYahooSymbol(t)?.usd) ? loadMonthlyYahoo("BRL=X").catch(() => null) : Promise.resolve(null)
+    ]);
+
+    const assetResults = await Promise.all(
+      tickers.map(async (t) => {
+        const info = simYahooSymbol(t);
+        if (!info) return { ticker: t, error: "sem histórico disponível" };
+        const map = await loadMonthlyYahoo(info.symbol).catch(() => null);
+        if (!map) return { ticker: t, error: "sem histórico disponível" };
+        const firstKey = Object.keys(map).sort()[0];
+        if (!map[baseKey] && firstKey > baseKey) return { ticker: t, error: `histórico só a partir de ${monthLabel(firstKey)}` };
+        let prices = seriesOnMonths(map, months, withDiv ? "adj" : "close");
+        if (info.usd) {
+          if (!fx) return { ticker: t, error: "sem cotação do dólar" };
+          const fxs = seriesOnMonths(fx, months, "close");
+          prices = prices.map((p, i) => (p && fxs[i] ? p * fxs[i] : null));
+        }
+        if (!prices[0]) return { ticker: t, error: `histórico só a partir de ${monthLabel(firstKey)}` };
+        return { ticker: t, prices };
+      })
+    );
+
+    const ok = assetResults.filter((r) => r.prices);
+    const skipped = assetResults.filter((r) => r.error);
+    if (!ok.length) {
+      showToast(skipped[0] ? `${skipped[0].ticker}: ${skipped[0].error}.` : "Não foi possível buscar o histórico.");
+      return;
+    }
+
+    const part = amount / ok.length;
+    const assetCurve = months.map((_, i) =>
+      ok.reduce((sum, r) => {
+        const p = r.prices[i] || r.prices.slice(0, i + 1).filter(Boolean).pop();
+        return sum + (part * p) / r.prices[0];
+      }, 0)
+    );
+
+    // CDI e inflação: juros compostos mês a mês; Ibovespa: variação do índice
+    const compound = (map) => {
+      if (!map) return null;
+      let acc = amount;
+      let lastKey = null;
+      const curve = months.map((k, i) => {
+        if (i > 0 && map[k] !== undefined) {
+          acc *= 1 + map[k] / 100;
+          lastKey = k;
+        }
+        return acc;
+      });
+      return { curve, lastKey };
+    };
+    const cdiRes = compound(cdi);
+    const ipcaRes = compound(ipca);
+    let ibovCurve = null;
+    if (ibov) {
+      const s = seriesOnMonths(ibov, months, "close");
+      if (s[0]) ibovCurve = s.map((v) => (amount * (v || s[0])) / s[0]);
+    }
+
+    const label = ok.length === 1 ? ok[0].ticker : `Seus ${ok.length} ativos`;
+    const lines = [
+      { name: label, curve: assetCurve, color: "#181a20", main: true },
+      cdiRes && { name: "CDI", curve: cdiRes.curve, color: "#c49a45" },
+      ibovCurve && { name: "Ibovespa", curve: ibovCurve, color: "#16a34a" },
+      ipcaRes && { name: "Inflação (IPCA)", curve: ipcaRes.curve, color: "#9ca3af", dashed: true }
+    ].filter(Boolean);
+
+    renderSimulationResult({ amount, startKey, months, lines, ok, part, skipped, withDiv, ipcaLast: ipcaRes?.lastKey });
+  } catch (e) {
+    console.warn("Simulação falhou:", e);
+    showToast("Não foi possível simular agora. Tente de novo em instantes.");
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Simular";
+  }
+}
+
+function renderSimulationResult({ amount, startKey, months, lines, ok, part, skipped, withDiv, ipcaLast }) {
+  const main = lines[0];
+  const finalValue = main.curve[main.curve.length - 1];
+  const gainPct = (finalValue / amount - 1) * 100;
+  document.getElementById("sim-result-label").textContent = `${fmtBRL(amount)} aplicados em ${monthLabel(startKey)} valeriam hoje`;
+  const valEl = document.getElementById("sim-result-value");
+  valEl.textContent = fmtBRL(finalValue);
+  valEl.className = `tool-big-value ${gainPct >= 0 ? "var-up" : "var-down"}`;
+  document.getElementById("sim-result-sub").textContent = `${gainPct >= 0 ? "+" : ""}${fmtToolPct(gainPct)} em ${main.name}${withDiv ? ", com dividendos reinvestidos" : ", sem dividendos"}`;
+
+  const finals = lines.map((l) => ({ ...l, final: l.curve[l.curve.length - 1] }));
+  const maxFinal = Math.max(...finals.map((l) => l.final));
+  let html = finals
+    .map((l) => {
+      const pct = (l.final / amount - 1) * 100;
+      return `
+      <div class="tool-compare-row ${l.main ? "is-main" : ""}">
+        <div class="tool-compare-top">
+          <span class="tool-compare-name"><i style="background:${l.color}"></i>${escapeHtml(l.name)}</span>
+          <span class="tool-compare-val">${fmtBRL(l.final)} <span class="${pct >= 0 ? "var-up" : "var-down"}">${pct >= 0 ? "+" : ""}${fmtToolPct(pct)}</span></span>
+        </div>
+        <div class="tool-bar"><span style="width:${Math.max(2, (l.final / maxFinal) * 100).toFixed(1)}%;background:${l.color}"></span></div>
+      </div>`;
+    })
+    .join("");
+  if (ok.length > 1) {
+    html += `<div class="tool-subhead">Resultado de cada ativo (${fmtBRL(part)} em cada)</div>`;
+    html += ok
+      .map((r) => {
+        const last = r.prices.filter(Boolean).pop();
+        const v = (part * last) / r.prices[0];
+        const pct = (v / part - 1) * 100;
+        return `<div class="position-row"><div class="pos-left"><span>${escapeHtml(r.ticker)}</span></div><div class="pos-right"><span>${fmtBRL(v)} <span class="${pct >= 0 ? "var-up" : "var-down"}">${pct >= 0 ? "+" : ""}${fmtToolPct(pct)}</span></span></div></div>`;
+      })
+      .join("");
+  }
+  document.getElementById("sim-compare-list").innerHTML = html;
+
+  // Gráfico
+  const canvas = document.getElementById("sim-chart");
+  if (canvas && typeof Chart !== "undefined") {
+    Chart.getChart(canvas)?.destroy();
+    const longRange = months.length > 30;
+    state.charts.simTool = new Chart(canvas.getContext("2d"), {
+      type: "line",
+      data: {
+        labels: months.map((k) => (longRange ? k.slice(0, 4) : monthLabel(k))),
+        datasets: lines.map((l) => ({
+          label: l.name,
+          data: l.curve,
+          borderColor: l.color,
+          borderWidth: l.main ? 2.2 : 1.6,
+          borderDash: l.dashed ? [5, 4] : [],
+          pointRadius: 0,
+          pointHoverRadius: 3,
+          tension: 0.15,
+          fill: false
+        }))
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        interaction: { mode: "index", intersect: false },
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              title: (items) => monthLabel(months[items[0].dataIndex]),
+              label: (item) => `${item.dataset.label}: ${fmtBRL(item.raw)}`
+            }
+          }
+        },
+        scales: {
+          x: { grid: { display: false }, ticks: { maxTicksLimit: 6, maxRotation: 0, color: "#6b7280", font: { size: 10 } } },
+          y: { position: "right", grid: { color: "rgba(229, 231, 235, 0.7)" }, ticks: { maxTicksLimit: 5, color: "#6b7280", font: { size: 10 }, callback: (v) => (v > 0 ? mktFmtMoney(v).replace(" mil", "k") : "R$ 0") } }
+        }
+      }
+    });
+    document.getElementById("sim-chart-legend").innerHTML = lines
+      .map((l) => `<span><i style="background:${l.color}"></i>${escapeHtml(l.name)}</span>`)
+      .join("");
+  }
+
+  const notes = [
+    "Rentabilidade bruta: sem imposto de renda, taxas e custos de corretagem.",
+    withDiv ? "Com dividendos: usa o preço ajustado (proventos reinvestidos no próprio ativo)." : "Sem dividendos: considera só a variação do preço.",
+    "Fontes: Yahoo Finance (ativos e Ibovespa), Banco Central (CDI) e IBGE (IPCA).",
+    ipcaLast ? `Inflação considerada até ${monthLabel(ipcaLast)} (último IPCA divulgado).` : "",
+    skipped.length ? `Ficaram de fora: ${skipped.map((s) => `${s.ticker} (${s.error})`).join(", ")}.` : "",
+    "Resultados passados não garantem resultados futuros."
+  ].filter(Boolean);
+  document.getElementById("sim-notes").textContent = notes.join(" ");
+  document.getElementById("sim-result").classList.remove("hidden");
+  document.getElementById("sim-result").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* ---------- Comparador de renda fixa ---------- */
+const IOF_TABLE = [96, 93, 90, 86, 83, 80, 76, 73, 70, 66, 63, 60, 56, 53, 50, 46, 43, 40, 36, 33, 30, 26, 23, 20, 16, 13, 10, 6, 3, 0];
+const irRateFor = (days) => (days <= 180 ? 22.5 : days <= 360 ? 20 : days <= 720 ? 17.5 : 15);
+const fmtRateInput = (v) => (Number.isFinite(v) && v > 0 ? mktNum(v, 2) : "");
+
+function openRendaFixaTool(returnTo = "insights") {
+  state.toolReturnView = returnTo;
+  const setIfEmpty = (id, v) => {
+    const el = document.getElementById(id);
+    if (el && !el.value && v) el.value = v;
+  };
+  setIfEmpty("rf-cdi", fmtRateInput(state.macro.cdi));
+  setIfEmpty("rf-selic", fmtRateInput(state.macro.selic));
+  setIfEmpty("rf-pre", fmtRateInput(mktPanel.data.DIFUT?.value || mktTesouroNow(MKT_INDICATORS.DIFUT)));
+  setIfEmpty("rf-real", fmtRateInput(mktPanel.data.JUROREAL?.value || mktTesouroNow(MKT_INDICATORS.JUROREAL)));
+  setIfEmpty("rf-ipca", fmtRateInput(mktPanel.data.IPCA?.value || state.macro.ipca));
+  setIfEmpty("rf-tr", "0,17");
+  // TR do mês (Banco Central, série 226) para a poupança
+  fetchBcbRange(226, Date.now() - 20 * 86400000)
+    .then((pts) => {
+      const v = pts[pts.length - 1]?.[1];
+      const el = document.getElementById("rf-tr");
+      if (el && Number.isFinite(v) && el.dataset.touched !== "1") el.value = mktNum(v, 4);
+    })
+    .catch(() => {});
+  if (!mktPanel.data.DIFUT || !mktPanel.data.JUROREAL) {
+    refreshMarketPanelData().then(() => {
+      setIfEmpty("rf-pre", fmtRateInput(mktPanel.data.DIFUT?.value));
+      setIfEmpty("rf-real", fmtRateInput(mktPanel.data.JUROREAL?.value));
+    });
+  }
+  document.getElementById("rf-result").classList.add("hidden");
+  switchActiveView("tool-renda-fixa");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function runRendaFixa() {
+  const amount = parsePtNumber(document.getElementById("rf-amount").value);
+  const term = Math.max(1, parseInt(document.getElementById("rf-term").value, 10) || 1);
+  const unit = document.getElementById("rf-term-unit").value;
+  if (!(amount > 0)) {
+    showToast("Informe o valor aplicado.");
+    return;
+  }
+  const days = unit === "dias" ? term : unit === "meses" ? Math.round(term * 30.4375) : Math.round(term * 365);
+  const years = days / 365;
+  const num = (id) => parsePtNumber(document.getElementById(id).value);
+  const cdi = num("rf-cdi");
+  const selic = num("rf-selic");
+  const cdbPct = num("rf-cdb");
+  const lciPct = num("rf-lci");
+  const pre = num("rf-pre");
+  const real = num("rf-real");
+  const ipca = num("rf-ipca");
+  const tr = num("rf-tr");
+  if (!(cdi > 0) || !(selic > 0)) {
+    showToast("Informe o CDI e a Selic nas taxas usadas.");
+    return;
+  }
+
+  // % do CDI: aplica o percentual sobre a taxa diária (como os bancos calculam)
+  const pctOfCdi = (pct) => Math.pow(1 + (Math.pow(1 + cdi / 100, 1 / 252) - 1) * (pct / 100), 252) - 1;
+  const irPct = irRateFor(days);
+  const iofPct = days < 30 ? IOF_TABLE[Math.max(0, days - 1)] : 0;
+
+  const build = ({ name, annual, taxed, custody = 0, custodyFreeUpTo = 0, tag, note }) => {
+    let gross = amount * Math.pow(1 + annual, years);
+    if (custody > 0) {
+      const base = Math.max(0, amount - custodyFreeUpTo) / amount;
+      gross -= gross * base * (1 - Math.pow(1 - custody, years));
+    }
+    let gain = gross - amount;
+    let tax = 0;
+    if (gain > 0 && taxed) {
+      const iof = gain * (iofPct / 100);
+      tax = iof + (gain - iof) * (irPct / 100);
+    }
+    const net = amount + gain - tax;
+    const netPct = (net / amount - 1) * 100;
+    const netAnnual = (Math.pow(net / amount, 1 / years) - 1) * 100;
+    return { name, net, netPct, netAnnual, tax, tag, note };
+  };
+
+  const taxTag = `IR ${mktNum(irPct, 1).replace(",0", "")}%${iofPct ? ` + IOF ${iofPct}%` : ""}`;
+  const products = [];
+
+  // Poupança: 0,5% ao mês + TR com Selic acima de 8,5%; senão 70% da Selic + TR. Só rende mês completo.
+  const poupMonthly = selic > 8.5 ? 0.005 + tr / 100 : Math.pow(1 + (selic * 0.7) / 100, 1 / 12) - 1 + tr / 100;
+  const fullMonths = Math.floor(days / 30.4375);
+  const poupNet = amount * Math.pow(1 + poupMonthly, fullMonths);
+  products.push({
+    name: "Poupança",
+    net: poupNet,
+    netPct: (poupNet / amount - 1) * 100,
+    netAnnual: (Math.pow(poupNet / amount, 1 / years) - 1) * 100,
+    tax: 0,
+    tag: "Isenta de IR",
+    note: fullMonths < 1 ? "Rende só a cada mês completo" : ""
+  });
+  if (cdbPct > 0) products.push(build({ name: `CDB ${mktNum(cdbPct, 0)}% do CDI`, annual: pctOfCdi(cdbPct), taxed: true, tag: taxTag }));
+  // LCI/LCA têm carência mínima de 90 dias: em prazos menores não dá para resgatar, então fica fora da comparação
+  if (lciPct > 0 && days >= 90)
+    products.push(build({ name: `LCI/LCA ${mktNum(lciPct, 0)}% do CDI`, annual: pctOfCdi(lciPct), taxed: false, tag: "Isenta de IR" }));
+  products.push(build({ name: "Tesouro Selic", annual: selic / 100, taxed: true, custody: 0.002, custodyFreeUpTo: 10000, tag: `${taxTag} · custódia 0,20% a.a. acima de R$ 10 mil` }));
+  if (pre > 0) products.push(build({ name: `Prefixado ${mktNum(pre, 2)}% a.a.`, annual: pre / 100, taxed: true, custody: 0.002, tag: `${taxTag} · custódia 0,20% a.a. (Tesouro)` }));
+  if (real > 0 && ipca > 0)
+    products.push(build({ name: `IPCA + ${mktNum(real, 2)}%`, annual: (1 + ipca / 100) * (1 + real / 100) - 1, taxed: true, custody: 0.002, tag: `${taxTag} · custódia 0,20% a.a. (Tesouro)` }));
+
+  products.sort((a, b) => b.net - a.net);
+  const maxGain = Math.max(...products.map((p) => p.net - amount), 0.01);
+  document.getElementById("rf-result-sub").textContent = `${fmtBRL(amount)} por ${term} ${unit === "dias" ? (term === 1 ? "dia" : "dias") : unit === "meses" ? (term === 1 ? "mês" : "meses") : term === 1 ? "ano" : "anos"} (${days} dias corridos)`;
+  document.getElementById("rf-result-list").innerHTML = products
+    .map(
+      (p, i) => `
+      <div class="tool-compare-row ${i === 0 ? "is-main" : ""}">
+        <div class="tool-compare-top">
+          <span class="tool-compare-name">${i === 0 ? '<span class="tool-best-pill">Melhor</span>' : ""}${escapeHtml(p.name)}</span>
+          <span class="tool-compare-val sensitive-val">${fmtBRL(p.net)}</span>
+        </div>
+        <div class="tool-bar"><span style="width:${Math.max(2, ((p.net - amount) / maxGain) * 100).toFixed(1)}%"></span></div>
+        <div class="tool-compare-meta">
+          <span>${escapeHtml(p.tag)}${p.note ? ` · ${escapeHtml(p.note)}` : ""}</span>
+          <span class="var-up">+${fmtToolPct(p.netPct)} líquido · ${fmtToolPct(p.netAnnual)} a.a.</span>
+        </div>
+      </div>`
+    )
+    .join("");
+  document.getElementById("rf-notes").textContent =
+    (lciPct > 0 && days < 90 ? "LCI/LCA não entram em prazos menores que 90 dias (carência mínima). " : "") +
+    "Simulação com as taxas de hoje mantidas durante todo o prazo. IR regressivo: 22,5% até 180 dias, 20% até 360, 17,5% até 720 e 15% acima disso; IOF só nos primeiros 30 dias. " +
+    "Taxas de referência: CDI, Selic e IPCA do Banco Central; prefixado e IPCA+ do Tesouro Direto. Bancos podem pagar taxas diferentes.";
+  document.getElementById("rf-result").classList.remove("hidden");
+  document.getElementById("rf-result").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+/* ---------- Calculadoras novas ---------- */
+function calculateMeta() {
+  const target = parsePtNumber(document.getElementById("mt-target").value);
+  const initial = Math.max(0, parsePtNumber(document.getElementById("mt-initial").value));
+  const monthly = Math.max(0, parsePtNumber(document.getElementById("mt-monthly").value));
+  const rate = Math.max(0, parsePtNumber(document.getElementById("mt-rate").value));
+  const resBox = document.getElementById("mt-result-card");
+  if (!(target > 0)) {
+    showToast("Informe a sua meta.");
+    return;
+  }
+  if (initial >= target) {
+    resBox.innerHTML = `<p class="muted-sub">Você já atingiu a meta de ${fmtBRL(target)}.</p>`;
+    resBox.classList.remove("hidden");
+    return;
+  }
+  if (monthly <= 0 && rate <= 0) {
+    showToast("Informe o aporte mensal ou a rentabilidade.");
+    return;
+  }
+  const r = Math.pow(1 + rate / 100, 1 / 12) - 1;
+  let balance = initial;
+  let months = 0;
+  while (balance < target && months < 1200) {
+    balance = balance * (1 + r) + monthly;
+    months++;
+  }
+  if (months >= 1200) {
+    resBox.innerHTML = `<p class="muted-sub">Com esses valores levaria mais de 100 anos. Aumente o aporte ou a rentabilidade.</p>`;
+    resBox.classList.remove("hidden");
+    return;
+  }
+  const y = Math.floor(months / 12);
+  const m = months % 12;
+  const timeText = y > 0 ? `${y} ${y === 1 ? "ano" : "anos"}${m ? ` e ${m} ${m === 1 ? "mês" : "meses"}` : ""}` : `${m} ${m === 1 ? "mês" : "meses"}`;
+  const invested = initial + monthly * months;
+  const when = new Date();
+  when.setMonth(when.getMonth() + months);
+  resBox.innerHTML = `
+    <span class="kpi-label">Tempo para chegar a ${fmtBRL(target)}</span>
+    <div class="calc-result-highlight">${timeText}</div>
+    <div class="position-row"><div class="pos-left"><span>Previsão</span></div><div class="pos-right"><span>${when.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</span></div></div>
+    <div class="position-row"><div class="pos-left"><span>Total investido</span></div><div class="pos-right"><span>${fmtBRL(invested)}</span></div></div>
+    <div class="position-row"><div class="pos-left"><span>Total em juros</span></div><div class="pos-right"><span class="var-up">${fmtBRL(Math.max(0, balance - invested))}</span></div></div>`;
+  resBox.classList.remove("hidden");
+}
+
+function renderRendaDividendosHint() {
+  const el = document.getElementById("rd-portfolio-hint");
+  if (!el) return;
+  try {
+    const pos = getEnrichedPositions();
+    const annual = pos.reduce((a, p) => a + (p.estDividend || 0), 0);
+    const total = pos.reduce((a, p) => a + (p.currentTotal || 0), 0);
+    if (annual > 0 && total > 0) {
+      el.innerHTML = `Sua carteira hoje: cerca de <span class="sensitive-val">${fmtBRL(annual / 12)}</span>/mês em proventos (DY médio de ${fmtToolPct((annual / total) * 100)}).`;
+      return;
+    }
+  } catch (e) {}
+  el.textContent = "";
+}
+
+function calculateRendaDividendos() {
+  const dy = parsePtNumber(document.getElementById("rd-dy").value);
+  const resBox = document.getElementById("rd-result-card");
+  if (!(dy > 0)) {
+    showToast("Informe o dividend yield.");
+    return;
+  }
+  if ((state.rdCalcMode || "preciso") === "preciso") {
+    const income = parsePtNumber(document.getElementById("rd-income").value);
+    if (!(income > 0)) {
+      showToast("Informe a renda mensal desejada.");
+      return;
+    }
+    const capital = (income * 12) / (dy / 100);
+    resBox.innerHTML = `
+      <span class="kpi-label">Patrimônio necessário para ${fmtBRL(income)} por mês</span>
+      <div class="calc-result-highlight">${fmtBRL(capital)}</div>
+      <div class="position-row"><div class="pos-left"><span>Renda por ano</span></div><div class="pos-right"><span>${fmtBRL(income * 12)}</span></div></div>
+      <p class="muted-sub" style="margin-top:8px;">Com dividend yield médio de ${fmtToolPct(dy)} ao ano. Proventos variam de um ano para outro.</p>`;
+  } else {
+    const capital = parsePtNumber(document.getElementById("rd-capital").value);
+    if (!(capital > 0)) {
+      showToast("Informe o patrimônio investido.");
+      return;
+    }
+    const annual = capital * (dy / 100);
+    resBox.innerHTML = `
+      <span class="kpi-label">Renda estimada com ${fmtBRL(capital)}</span>
+      <div class="calc-result-highlight">${fmtBRL(annual / 12)} / mês</div>
+      <div class="position-row"><div class="pos-left"><span>Renda por ano</span></div><div class="pos-right"><span>${fmtBRL(annual)}</span></div></div>
+      <p class="muted-sub" style="margin-top:8px;">Com dividend yield médio de ${fmtToolPct(dy)} ao ano. Proventos variam de um ano para outro.</p>`;
+  }
+  resBox.classList.remove("hidden");
+}
+
+function initInsightsToolsListeners() {
+  const track = document.getElementById("tools-carousel-track");
+  track?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tool-open]");
+    if (!btn) return;
+    INSIGHTS_TOOLS.find((t) => t.key === btn.getAttribute("data-tool-open"))?.open();
+  });
+  let scrollTimer = null;
+  track?.addEventListener(
+    "scroll",
+    () => {
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        const i = Math.round(track.scrollLeft / Math.max(1, track.clientWidth));
+        if (i !== toolsCarousel.index) {
+          toolsCarousel.index = i;
+          updateToolsCarouselCount();
+        }
+      }, 80);
+    },
+    { passive: true }
+  );
+  ["pointerdown", "touchstart"].forEach((ev) => track?.addEventListener(ev, () => (toolsCarousel.lastTouch = Date.now()), { passive: true }));
+  document.getElementById("tools-carousel-prev")?.addEventListener("click", () => {
+    toolsCarousel.lastTouch = Date.now();
+    goToToolSlide(toolsCarousel.index - 1);
+  });
+  document.getElementById("tools-carousel-next")?.addEventListener("click", () => {
+    toolsCarousel.lastTouch = Date.now();
+    goToToolSlide(toolsCarousel.index + 1);
+  });
+  document.getElementById("tools-carousel-pause")?.addEventListener("click", (e) => {
+    toolsCarousel.paused = !toolsCarousel.paused;
+    const btn = e.currentTarget;
+    btn.setAttribute("aria-label", toolsCarousel.paused ? "Continuar" : "Pausar");
+    btn.innerHTML = toolsCarousel.paused
+      ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="7 5 19 12 7 19 7 5"></polygon></svg>'
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6" x2="9" y2="18"></line><line x1="15" y1="6" x2="15" y2="18"></line></svg>';
+  });
+  window.addEventListener("resize", () => {
+    if (track) track.scrollLeft = track.clientWidth * toolsCarousel.index;
+  });
+
+  // Simulador
+  const backToTools = () => {
+    const back = state.toolReturnView || "insights";
+    if (back === "insights") renderInsightsHub();
+    switchActiveView(back);
+  };
+  document.getElementById("btn-back-from-simulator")?.addEventListener("click", backToTools);
+  document.getElementById("btn-back-from-renda-fixa")?.addEventListener("click", backToTools);
+  document.querySelectorAll("[data-sim-source]").forEach((b) =>
+    b.addEventListener("click", () => {
+      simState.source = b.getAttribute("data-sim-source");
+      document.querySelectorAll("[data-sim-source]").forEach((x) => x.classList.toggle("active", x === b));
+      simState.tickers = simState.source === "carteira" ? simPortfolioTickers() : [];
+      renderSimChips();
+      if (simState.source === "escolher") document.getElementById("sim-ticker-input")?.focus();
+    })
+  );
+  const tickerInput = document.getElementById("sim-ticker-input");
+  tickerInput?.addEventListener("input", () => renderSimSuggestions(tickerInput.value));
+  tickerInput?.addEventListener("blur", () => setTimeout(() => document.getElementById("sim-suggestions")?.classList.add("hidden"), 150));
+  tickerInput?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const first = document.querySelector("#sim-suggestions:not(.hidden) [data-sim-pick]");
+    const t = first ? first.getAttribute("data-sim-pick") : tickerInput.value.trim().toUpperCase();
+    if (/^[A-Z0-9.\-]{2,12}$/i.test(t)) {
+      addSimTicker(t);
+      tickerInput.value = "";
+      document.getElementById("sim-suggestions").classList.add("hidden");
+    }
+  });
+  document.getElementById("sim-suggestions")?.addEventListener("mousedown", (e) => {
+    const item = e.target.closest("[data-sim-pick]");
+    if (!item) return;
+    e.preventDefault();
+    addSimTicker(item.getAttribute("data-sim-pick"));
+    tickerInput.value = "";
+    document.getElementById("sim-suggestions").classList.add("hidden");
+  });
+  document.getElementById("sim-chips")?.addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-sim-remove]");
+    if (!rm) return;
+    simState.tickers = simState.tickers.filter((t) => t !== rm.getAttribute("data-sim-remove"));
+    renderSimChips();
+  });
+  document.getElementById("btn-run-sim")?.addEventListener("click", runSimulation);
+
+  // Renda fixa
+  document.getElementById("rf-tr")?.addEventListener("input", (e) => (e.target.dataset.touched = "1"));
+  document.getElementById("btn-run-rf")?.addEventListener("click", runRendaFixa);
+
+  // Calculadoras novas
+  document.getElementById("btn-calc-mt")?.addEventListener("click", calculateMeta);
+  document.getElementById("btn-calc-rd")?.addEventListener("click", calculateRendaDividendos);
+  document.querySelectorAll("[data-rd-mode]").forEach((b) =>
+    b.addEventListener("click", () => {
+      state.rdCalcMode = b.getAttribute("data-rd-mode");
+      document.querySelectorAll("[data-rd-mode]").forEach((x) => x.classList.toggle("active", x === b));
+      document.getElementById("rd-group-income").classList.toggle("hidden", state.rdCalcMode !== "preciso");
+      document.getElementById("rd-group-capital").classList.toggle("hidden", state.rdCalcMode !== "recebo");
+      document.getElementById("rd-result-card").classList.add("hidden");
+    })
+  );
+}
+
 function syncInsightsTogglesUI() {
   const map = [
     ["toggle-ins-weekly-report", "weeklyReport"],
@@ -7908,6 +8761,8 @@ function initInsightsEngine() {
       renderMarketPanelView();
     });
   });
+
+  initInsightsToolsListeners();
 
   // Painel Mercado: abrir indicador, ação dos rankings ou a tela de Rankings
   document.getElementById("mkt-panel-content")?.addEventListener("click", (e) => {

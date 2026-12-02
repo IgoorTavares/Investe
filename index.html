@@ -750,6 +750,25 @@
           </div>
         </div>
 
+        <!-- Carrossel de ferramentas (cards escuros) -->
+        <div class="tools-carousel" id="tools-carousel" aria-roledescription="carrossel" aria-label="Ferramentas">
+          <div class="tools-carousel-track" id="tools-carousel-track"></div>
+          <div class="tools-carousel-controls">
+            <span id="tools-carousel-count" class="tools-carousel-count">1/6</span>
+            <div class="tools-carousel-btns">
+              <button type="button" class="tools-carousel-btn" id="tools-carousel-prev" aria-label="Ferramenta anterior">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+              </button>
+              <button type="button" class="tools-carousel-btn" id="tools-carousel-pause" aria-label="Pausar">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="9" y1="6" x2="9" y2="18"></line><line x1="15" y1="6" x2="15" y2="18"></line></svg>
+              </button>
+              <button type="button" class="tools-carousel-btn" id="tools-carousel-next" aria-label="Próxima ferramenta">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- Push Permission Banner (Mobile / PWA) -->
         <div id="push-permission-banner" class="ins-card ins-push-banner">
           <div class="ins-row-between">
@@ -1048,6 +1067,145 @@
         <div id="mkt-detail-about" class="ins-card">
           <div class="ins-card-title" style="margin-bottom: 6px;">O que é</div>
           <p id="mkt-detail-about-text" class="ins-card-sub" style="font-size: 13px; line-height: 1.5;"></p>
+        </div>
+      </section>
+
+      <!-- FERRAMENTA: QUANTO TERIA RENDIDO / QUANTO TERIA HOJE -->
+      <section id="view-tool-simulator" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-simulator" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 id="sim-title" class="insights-main-title">Quanto teria hoje?</h1>
+            <p id="sim-sub" class="insights-main-sub">Um valor aplicado no passado, comparado com CDI, Ibovespa e inflação</p>
+          </div>
+        </div>
+
+        <div class="ins-card mkt-gold-card">
+          <div class="segmented-control" id="sim-source-seg">
+            <button type="button" class="seg-btn active" data-sim-source="carteira">Minhas ações</button>
+            <button type="button" class="seg-btn" data-sim-source="escolher">Escolher ativos</button>
+          </div>
+
+          <div class="calc-form-stack">
+            <div class="form-group">
+              <label for="sim-ticker-input" id="sim-ticker-label">Ativo</label>
+              <div class="autocomplete-wrap">
+                <div class="prefix-input-box">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted)"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                  <input type="text" id="sim-ticker-input" autocomplete="off" placeholder="Digite o código ou nome (ex.: ITSA4)" />
+                </div>
+                <div id="sim-suggestions" class="suggestions-dropdown hidden"></div>
+              </div>
+              <div id="sim-chips" class="sim-chips"></div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="sim-amount">Valor aplicado</label>
+                <div class="prefix-input-box">
+                  <span class="input-prefix">R$</span>
+                  <input type="text" id="sim-amount" inputmode="decimal" value="1.000,00" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="sim-start">Desde</label>
+                <input type="month" id="sim-start" class="input-field" />
+              </div>
+            </div>
+
+            <div class="ins-row-between sim-toggle-row">
+              <div>
+                <div class="ins-notif-label">Reinvestir dividendos</div>
+                <div class="ins-card-sub">Proventos recebidos voltam para o mesmo ativo</div>
+              </div>
+              <label class="ios-switch" aria-label="Reinvestir dividendos">
+                <input type="checkbox" id="sim-dividends" checked />
+                <span class="ios-slider"></span>
+              </label>
+            </div>
+
+            <button type="button" id="btn-run-sim" class="btn-primary-full">Simular</button>
+          </div>
+        </div>
+
+        <div id="sim-result" class="hidden">
+          <div class="ins-card">
+            <span id="sim-result-label" class="kpi-label">Valor hoje</span>
+            <div id="sim-result-value" class="tool-big-value">—</div>
+            <div id="sim-result-sub" class="ins-card-sub"></div>
+            <div id="sim-compare-list" class="tool-compare-list"></div>
+          </div>
+          <div class="ins-card">
+            <div class="ins-card-title" style="margin-bottom: 10px;">Evolução de R$ aplicado</div>
+            <div class="tool-chart-wrap"><canvas id="sim-chart"></canvas></div>
+            <div id="sim-chart-legend" class="tool-legend"></div>
+          </div>
+          <p id="sim-notes" class="ins-card-sub tool-notes"></p>
+        </div>
+      </section>
+
+      <!-- FERRAMENTA: COMPARADOR DE RENDA FIXA -->
+      <section id="view-tool-renda-fixa" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-renda-fixa" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Renda fixa</h1>
+            <p class="insights-main-sub">Aplicações lado a lado, já descontado o imposto</p>
+          </div>
+        </div>
+
+        <div class="ins-card mkt-gold-card">
+          <div class="calc-form-stack">
+            <div class="form-grid-2">
+              <div class="form-group">
+                <label for="rf-amount">Valor aplicado</label>
+                <div class="prefix-input-box">
+                  <span class="input-prefix">R$</span>
+                  <input type="text" id="rf-amount" inputmode="decimal" value="10.000,00" />
+                </div>
+              </div>
+              <div class="form-group">
+                <label for="rf-term">Prazo</label>
+                <div class="rate-period-row">
+                  <input type="number" id="rf-term" class="input-field" min="1" max="600" value="2" />
+                  <select id="rf-term-unit" class="input-field calc-select-period">
+                    <option value="dias">Dias</option>
+                    <option value="meses">Meses</option>
+                    <option value="anos" selected>Anos</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+
+            <details class="tool-details">
+              <summary>Taxas usadas na comparação</summary>
+              <div class="form-grid-2 tool-details-grid">
+                <div class="form-group"><label for="rf-cdi">CDI (% a.a.)</label><input type="text" id="rf-cdi" class="input-field" inputmode="decimal" /></div>
+                <div class="form-group"><label for="rf-selic">Selic (% a.a.)</label><input type="text" id="rf-selic" class="input-field" inputmode="decimal" /></div>
+                <div class="form-group"><label for="rf-cdb">CDB (% do CDI)</label><input type="text" id="rf-cdb" class="input-field" inputmode="decimal" value="100" /></div>
+                <div class="form-group"><label for="rf-lci">LCI/LCA (% do CDI)</label><input type="text" id="rf-lci" class="input-field" inputmode="decimal" value="90" /></div>
+                <div class="form-group"><label for="rf-pre">Prefixado (% a.a.)</label><input type="text" id="rf-pre" class="input-field" inputmode="decimal" /></div>
+                <div class="form-group"><label for="rf-real">IPCA+ (juro real % a.a.)</label><input type="text" id="rf-real" class="input-field" inputmode="decimal" /></div>
+                <div class="form-group"><label for="rf-ipca">Inflação esperada (% a.a.)</label><input type="text" id="rf-ipca" class="input-field" inputmode="decimal" /></div>
+                <div class="form-group"><label for="rf-tr">TR (% a.m.)</label><input type="text" id="rf-tr" class="input-field" inputmode="decimal" /></div>
+              </div>
+            </details>
+
+            <button type="button" id="btn-run-rf" class="btn-primary-full">Comparar aplicações</button>
+          </div>
+        </div>
+
+        <div id="rf-result" class="hidden">
+          <div class="ins-card">
+            <div class="ins-card-title">Resultado líquido</div>
+            <div id="rf-result-sub" class="ins-card-sub" style="margin-bottom: 8px;"></div>
+            <div id="rf-result-list" class="tool-compare-list"></div>
+          </div>
+          <p id="rf-notes" class="ins-card-sub tool-notes"></p>
         </div>
       </section>
 
@@ -1440,7 +1598,7 @@
       <!-- SUB-VIEW: CALCULADORAS GRID 2x2 -->
       <section id="view-calculators" class="view-section">
         <div class="subview-header">
-          <button class="back-icon-btn" data-back-menu="true" aria-label="Voltar para Menu">
+          <button class="back-icon-btn" id="btn-back-from-calculators" aria-label="Voltar">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <line x1="19" y1="12" x2="5" y2="12"></line>
               <polyline points="12 19 5 12 12 5"></polyline>
@@ -1500,6 +1658,27 @@
               </svg>
             </div>
             <span>Porcentagem</span>
+          </button>
+
+          <button class="calc-tile-card" data-open-calc="meta">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9"></circle>
+                <circle cx="12" cy="12" r="5"></circle>
+                <circle cx="12" cy="12" r="1"></circle>
+              </svg>
+            </div>
+            <span>Tempo até a meta</span>
+          </button>
+
+          <button class="calc-tile-card" data-open-calc="renda-dividendos">
+            <div class="calc-tile-icon">
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="12" y1="2" x2="12" y2="22"></line>
+                <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
+              </svg>
+            </div>
+            <span>Renda com dividendos</span>
           </button>
         </div>
       </section>
@@ -1696,6 +1875,55 @@
           </div>
 
           <div id="pct-result-card" class="card calc-result-card hidden"></div>
+        </div>
+
+        <!-- 5. TEMPO ATÉ A META -->
+        <div id="calc-pane-meta" class="calc-pane hidden">
+          <div class="calc-form-stack">
+            <div class="form-group">
+              <label for="mt-target">Qual é a sua meta?</label>
+              <div class="prefix-input-box"><span class="input-prefix">R$</span><input type="text" id="mt-target" inputmode="decimal" value="100.000,00" /></div>
+            </div>
+            <div class="form-group">
+              <label for="mt-initial">Quanto você já tem investido?</label>
+              <div class="prefix-input-box"><span class="input-prefix">R$</span><input type="text" id="mt-initial" inputmode="decimal" value="0,00" /></div>
+            </div>
+            <div class="form-group">
+              <label for="mt-monthly">Quanto vai investir por mês?</label>
+              <div class="prefix-input-box"><span class="input-prefix">R$</span><input type="text" id="mt-monthly" inputmode="decimal" value="1.000,00" /></div>
+            </div>
+            <div class="form-group">
+              <label for="mt-rate">Rentabilidade esperada (% ao ano)</label>
+              <div class="prefix-input-box"><span class="input-prefix">%</span><input type="text" id="mt-rate" inputmode="decimal" value="10,00" /></div>
+            </div>
+            <button type="button" id="btn-calc-mt" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+          </div>
+          <div id="mt-result-card" class="card calc-result-card hidden"></div>
+        </div>
+
+        <!-- 6. RENDA COM DIVIDENDOS -->
+        <div id="calc-pane-renda-dividendos" class="calc-pane hidden">
+          <div class="segmented-control calc-mode-seg">
+            <button type="button" class="seg-btn active" data-rd-mode="preciso">Quanto preciso<br>investir</button>
+            <button type="button" class="seg-btn" data-rd-mode="recebo">Quanto vou<br>receber</button>
+          </div>
+          <div class="calc-form-stack">
+            <div class="form-group" id="rd-group-income">
+              <label for="rd-income">Renda mensal desejada</label>
+              <div class="prefix-input-box"><span class="input-prefix">R$</span><input type="text" id="rd-income" inputmode="decimal" value="3.000,00" /></div>
+            </div>
+            <div class="form-group hidden" id="rd-group-capital">
+              <label for="rd-capital">Patrimônio investido</label>
+              <div class="prefix-input-box"><span class="input-prefix">R$</span><input type="text" id="rd-capital" inputmode="decimal" value="100.000,00" /></div>
+            </div>
+            <div class="form-group">
+              <label for="rd-dy">Dividend yield médio (% ao ano)</label>
+              <div class="prefix-input-box"><span class="input-prefix">%</span><input type="text" id="rd-dy" inputmode="decimal" value="8,00" /></div>
+            </div>
+            <p id="rd-portfolio-hint" class="ins-card-sub"></p>
+            <button type="button" id="btn-calc-rd" class="btn-primary-full" style="margin-top: 8px;">Calcular</button>
+          </div>
+          <div id="rd-result-card" class="card calc-result-card hidden"></div>
         </div>
       </section>
 

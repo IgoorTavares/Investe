@@ -3968,3 +3968,265 @@ button.dark-info-badge {
   .mkt-movers-grid { grid-template-columns: 1fr 1fr; }
   .mkt-chart-wrap { height: 300px; }
 }
+
+/* =====================================================================
+   FERRAMENTAS DO INSIGHTS: carrossel escuro, simulador e renda fixa
+   ===================================================================== */
+.tools-carousel {
+  background: #23262f;
+  border-radius: 20px;
+  margin-bottom: 14px;
+  box-shadow: 0 8px 24px rgba(17, 24, 39, 0.14);
+  overflow: hidden;
+  color: #ffffff;
+}
+.tools-carousel-track {
+  display: flex;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.tools-carousel-track::-webkit-scrollbar { display: none; }
+.tool-slide {
+  flex: 0 0 100%;
+  scroll-snap-align: start;
+  padding: 20px 18px 6px;
+  display: flex;
+  flex-direction: column;
+  min-height: 236px;
+  background: radial-gradient(120% 90% at 100% 0%, rgba(196, 154, 69, 0.22) 0%, rgba(35, 38, 47, 0) 55%);
+}
+.tool-slide-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.tool-slide-pill {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 3px 10px;
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.85);
+}
+.tool-slide-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius-md);
+  background: rgba(196, 154, 69, 0.18);
+  color: var(--amber-line);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.tool-slide-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: #ffffff;
+  margin: 0 0 6px;
+  line-height: 1.2;
+}
+.tool-slide-text {
+  font-size: 13px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.72);
+  margin: 0 0 12px;
+}
+.tool-slide-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+.tool-slide-chips span {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11.5px;
+  color: rgba(255, 255, 255, 0.85);
+}
+.tool-slide-cta {
+  margin-top: auto;
+  align-self: flex-start;
+  background: #ffffff;
+  color: var(--primary);
+  border: none;
+  border-radius: 999px;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 400;
+  font-family: inherit;
+  cursor: pointer;
+}
+.tool-slide-cta:active { transform: scale(0.98); }
+.tools-carousel-controls {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 14px 14px 18px;
+}
+.tools-carousel-count {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.tools-carousel-btns { display: flex; gap: 6px; }
+.tools-carousel-btn {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: transparent;
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.tools-carousel-btn:hover { background: rgba(255, 255, 255, 0.08); }
+
+/* Simulador */
+.sim-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.sim-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--surface-muted);
+  border-radius: 999px;
+  padding: 4px 6px 4px 12px;
+  font-size: 12.5px;
+  color: var(--text);
+}
+.sim-chip button {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  cursor: pointer;
+}
+.sim-chip button:hover { background: var(--border); }
+.sim-toggle-row { padding: 2px 0; }
+#view-tool-simulator .segmented-control { margin-bottom: 14px; }
+
+.tool-big-value {
+  font-size: 28px;
+  font-weight: 400;
+  line-height: 1.2;
+  margin: 2px 0 4px;
+}
+.tool-compare-list { margin-top: 14px; }
+.tool-compare-row {
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+}
+.tool-compare-row.is-main .tool-compare-name { color: var(--text); }
+.tool-compare-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+}
+.tool-compare-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  color: var(--text);
+  min-width: 0;
+}
+.tool-compare-name i {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.tool-compare-val {
+  font-size: 13.5px;
+  color: var(--text);
+  white-space: nowrap;
+  text-align: right;
+}
+.tool-compare-val span { font-size: 12px; margin-left: 4px; }
+.tool-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  overflow: hidden;
+}
+.tool-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--amber-line);
+}
+.tool-compare-row.is-main .tool-bar span { background: var(--primary); }
+.tool-compare-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 2px 10px;
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.tool-best-pill {
+  background: var(--green-bg);
+  color: var(--green);
+  border-radius: 999px;
+  padding: 1px 8px;
+  font-size: 10.5px;
+}
+.tool-subhead {
+  font-size: 12px;
+  color: var(--text-muted);
+  margin: 14px 0 4px;
+}
+.tool-chart-wrap {
+  position: relative;
+  height: 240px;
+}
+.tool-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.tool-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.tool-legend i { width: 10px; height: 10px; border-radius: 3px; }
+.tool-notes {
+  padding: 0 4px 12px;
+  line-height: 1.5;
+}
+.tool-details {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 10px 12px;
+}
+.tool-details summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text);
+}
+.tool-details-grid { margin-top: 12px; }
+.tool-details-grid label { font-size: 12px; color: var(--text-muted); }
+
+@media (min-width: 860px) {
+  .tool-slide { padding: 24px 26px 8px; min-height: 220px; }
+  .tool-slide-text { max-width: 560px; }
+  .tool-chart-wrap { height: 300px; }
+}
