@@ -2204,6 +2204,9 @@ function switchActiveView(viewId) {
     "tool-radar",
     "tool-compare",
     "tool-insiders",
+    "library",
+    "book-detail",
+    "knowledge-note",
     "menu",
     "account-settings",
     "favorites",
@@ -2229,6 +2232,7 @@ function switchActiveView(viewId) {
   if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa", "tool-radar", "tool-compare", "tool-insiders"].includes(viewId)) {
     navTarget = "insights";
   }
+  if (["library", "book-detail", "knowledge-note"].includes(viewId)) navTarget = state.libraryReturnView === "insights" ? "insights" : "menu";
   if (viewId === "rankings" && state.rankingReturnView === "insights-market") navTarget = "insights";
   if (viewId === "asset-detail") {
     if (state.detailReturnView === "dividend-agenda") navTarget = "home";
@@ -5594,6 +5598,8 @@ function initEventListeners() {
         switchActiveView("calculators");
       } else if (tool === "guia") {
         switchActiveView("beginner-guide");
+      } else if (tool === "livros") {
+        openLibraryView("livros", "menu");
       }
       window.scrollTo({ top: 0, behavior: "smooth" });
     });
@@ -9012,6 +9018,7 @@ function initInsightsToolsPhase3() {
     if (row) openAssetDetailView(row.getAttribute("data-earn-ticker"), "dividend-agenda");
   });
   initInsidersTool();
+  initLibrary();
 }
 
 /* =====================================================================
@@ -9394,6 +9401,1214 @@ function initInsidersTool() {
     if (v === "insights") renderInsightsHub();
     switchActiveView(v);
   });
+}
+
+/* =====================================================================
+   LIVROS E CONHECIMENTO
+   Livros: biblioteca pessoal de PDFs guardada no próprio aparelho (IndexedDB), separada por conta.
+   Conhecimento: fichas técnicas de consulta, com calculadora e dados ao vivo quando existem.
+   ===================================================================== */
+const LIB_DB_NAME = "investe_library";
+const BOOK_THEMES = ["Valuation", "Economia e juros", "Renda fixa", "Dividendos", "Carteira e risco", "Outros"];
+const NOTE_THEMES = ["Juros e macro", "Renda fixa", "Valuation", "Dividendos", "FIIs", "Câmbio", "Impostos"];
+const BOOK_COVERS = [
+  { bg: "#23262f", fg: "#ffffff", accent: "#c49a45" },
+  { bg: "#c49a45", fg: "#181a20", accent: "#181a20" },
+  { bg: "#181a20", fg: "#ffffff", accent: "#9ca3af" },
+  { bg: "#eef1f5", fg: "#111827", accent: "#a16207" },
+  { bg: "#2f333d", fg: "#ffffff", accent: "#c49a45" },
+  { bg: "#ffffff", fg: "#111827", accent: "#23262f" }
+];
+const libState = { tab: "livros", bookTheme: "Todos", noteTheme: "Todos", books: [], currentBookId: null, editingId: null, currentNoteId: null, live: null };
+
+/* ---------- Banco local (IndexedDB) ---------- */
+let libDbPromise = null;
+function openLibDb() {
+  if (!libDbPromise) {
+    libDbPromise = new Promise((resolve, reject) => {
+      if (typeof indexedDB === "undefined") return reject(new Error("Este navegador não guarda arquivos"));
+      const req = indexedDB.open(LIB_DB_NAME, 1);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains("books")) db.createObjectStore("books", { keyPath: "id" }).createIndex("uid", "uid");
+        if (!db.objectStoreNames.contains("files")) db.createObjectStore("files", { keyPath: "id" });
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error);
+    });
+    libDbPromise.catch(() => (libDbPromise = null));
+  }
+  return libDbPromise;
+}
+
+function libTx(stores, mode, fn) {
+  return openLibDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(stores, mode);
+        let result;
+        Promise.resolve(fn(tx)).then((r) => (result = r));
+        tx.oncomplete = () => resolve(result);
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("Operação cancelada"));
+      })
+  );
+}
+
+const idbReq = (req) => new Promise((resolve, reject) => {
+  req.onsuccess = () => resolve(req.result);
+  req.onerror = () => reject(req.error);
+});
+const libUid = () => state.user?.uid || "guest";
+
+async function loadBooks() {
+  try {
+    const list = await libTx(["books"], "readonly", (tx) => idbReq(tx.objectStore("books").index("uid").getAll(libUid())));
+    libState.books = (list || []).sort((a, b) => (b.addedAt || 0) - (a.addedAt || 0));
+  } catch (e) {
+    console.warn("Biblioteca indisponível:", e?.message || e);
+    libState.books = [];
+  }
+  return libState.books;
+}
+
+const saveBookMeta = (book) => libTx(["books"], "readwrite", (tx) => tx.objectStore("books").put(book));
+const getBookFile = (id) => libTx(["files"], "readonly", (tx) => idbReq(tx.objectStore("files").get(id))).then((r) => r?.blob || null);
+
+function countPdfPages(buf) {
+  try {
+    const text = new TextDecoder("latin1").decode(buf);
+    const n = (text.match(/\/Type\s*\/Page(?![a-zA-Z])/g) || []).length;
+    if (n) return n;
+    const counts = [...text.matchAll(/\/Type\s*\/Pages[^>]*?\/Count\s+(\d+)/g)].map((m) => Number(m[1]));
+    return counts.length ? Math.max(...counts) : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+function titleFromFileName(name) {
+  return String(name || "Livro")
+    .replace(/\.pdf$/i, "")
+    .replace(/[_]+/g, " ")
+    .replace(/\s*-\s*/g, " - ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 160);
+}
+
+async function addBookFiles(fileList) {
+  const files = [...fileList].filter((f) => /pdf$/i.test(f.type) || /\.pdf$/i.test(f.name));
+  if (!files.length) {
+    showToast("Escolha arquivos em PDF.");
+    return;
+  }
+  try {
+    navigator.storage?.persist?.();
+  } catch (e) {}
+  const btn = document.getElementById("btn-add-book");
+  btn.disabled = true;
+  let added = 0;
+  let lastId = null;
+  for (const f of files) {
+    btn.textContent = `Guardando ${added + 1} de ${files.length}…`;
+    try {
+      const buf = await f.arrayBuffer();
+      const id = `bk_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+      const book = {
+        id,
+        uid: libUid(),
+        title: titleFromFileName(f.name),
+        author: "",
+        theme: "Outros",
+        summary: "",
+        fileName: f.name,
+        size: f.size,
+        pages: countPdfPages(buf),
+        addedAt: Date.now(),
+        openedAt: 0
+      };
+      await libTx(["books", "files"], "readwrite", (tx) => {
+        tx.objectStore("files").put({ id, blob: new Blob([buf], { type: "application/pdf" }) });
+        tx.objectStore("books").put(book);
+      });
+      added++;
+      lastId = id;
+    } catch (e) {
+      console.warn("PDF não guardado:", f.name, e?.message || e);
+      showToast(/quota/i.test(String(e?.name || e)) ? "Sem espaço no aparelho para este PDF." : `Não foi possível guardar ${f.name}.`);
+    }
+  }
+  btn.disabled = false;
+  btn.innerHTML = btn.dataset.label;
+  await loadBooks();
+  renderLibraryBooks();
+  if (added === 1) {
+    showToast("PDF adicionado. Confira o título e o autor.");
+    openBookEditModal(lastId);
+  } else if (added > 1) {
+    showToast(`${added} PDFs adicionados.`);
+  }
+}
+
+/* ---------- Capas e lista ---------- */
+function bookCover(book) {
+  let h = 0;
+  for (const ch of book.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+  return BOOK_COVERS[h % BOOK_COVERS.length];
+}
+
+function bookCoverHTML(book, big = false) {
+  const c = bookCover(book);
+  return `
+    <div class="lib-cover ${big ? "lib-cover-big" : ""}" style="background:${c.bg};color:${c.fg}" aria-hidden="true">
+      <span class="lib-cover-tag" style="color:${c.accent}">${escapeHtml(book.theme || "")}</span>
+      <span class="lib-cover-title">${escapeHtml(book.title)}</span>
+      <i class="lib-cover-bar" style="background:${c.accent}"></i>
+    </div>`;
+}
+
+const fmtFileSize = (b) => (b >= 1048576 ? `${mktNum(b / 1048576, 1)} MB` : `${mktNum(Math.max(1, b / 1024), 0)} KB`);
+const normSearch = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+
+function renderPills(containerId, options, active, attr) {
+  const el = document.getElementById(containerId);
+  if (!el) return;
+  el.innerHTML = ["Todos", ...options]
+    .map((o) => `<button type="button" class="tab-pill ${o === active ? "active" : ""}" ${attr}="${escapeHtml(o)}">${escapeHtml(o)}</button>`)
+    .join("");
+}
+
+function renderLibraryBooks() {
+  const q = normSearch(document.getElementById("lib-book-search")?.value);
+  const used = BOOK_THEMES.filter((t) => libState.books.some((b) => b.theme === t));
+  if (libState.bookTheme !== "Todos" && !used.includes(libState.bookTheme)) libState.bookTheme = "Todos";
+  renderPills("lib-book-themes", used.length > 1 ? used : [], libState.bookTheme, "data-book-theme");
+  const list = libState.books.filter(
+    (b) => (libState.bookTheme === "Todos" || b.theme === libState.bookTheme) && (!q || normSearch(`${b.title} ${b.author}`).includes(q))
+  );
+  const total = libState.books.length;
+  document.getElementById("library-sub").textContent =
+    libState.tab === "livros" ? (total ? `${total} ${total === 1 ? "livro" : "livros"} em PDF` : "Sua biblioteca de PDFs") : `${KNOWLEDGE_NOTES.length} fichas técnicas para consulta`;
+
+  const last = !q && libState.bookTheme === "Todos" ? libState.books.filter((b) => b.openedAt).sort((a, b) => b.openedAt - a.openedAt)[0] : null;
+  document.getElementById("lib-last-opened").innerHTML = last
+    ? `<button type="button" class="lib-last-card" data-book-open="${escapeHtml(last.id)}">
+        ${bookCoverHTML(last)}
+        <span class="lib-last-text">
+          <span class="lib-last-label">Aberto por último</span>
+          <span class="lib-last-title">${escapeHtml(last.title)}</span>
+          <span class="lib-last-meta">${escapeHtml(last.author || "Autor não informado")}</span>
+        </span>
+      </button>`
+    : "";
+
+  const grid = document.getElementById("lib-book-grid");
+  if (!total) {
+    grid.innerHTML = `
+      <div class="card lib-empty">
+        <span class="lib-shortcut-books" aria-hidden="true"><i></i><i></i><i></i></span>
+        <div class="ins-card-title">Sua biblioteca está vazia</div>
+        <p class="ins-card-sub">Adicione os PDFs dos seus livros para ler no app ou baixar quando quiser.</p>
+      </div>`;
+    return;
+  }
+  grid.innerHTML = list.length
+    ? list
+        .map(
+          (b) => `
+      <button type="button" class="lib-book" data-book-open="${escapeHtml(b.id)}">
+        ${bookCoverHTML(b)}
+        <span class="lib-book-title">${escapeHtml(b.title)}</span>
+        <span class="lib-book-meta">PDF${b.pages ? ` · ${b.pages} págs` : ` · ${fmtFileSize(b.size)}`}</span>
+      </button>`
+        )
+        .join("")
+    : `<p class="ins-card-sub lib-none">Nenhum livro encontrado.</p>`;
+}
+
+/* ---------- Detalhe do livro ---------- */
+function openBookDetail(id) {
+  const b = libState.books.find((x) => x.id === id);
+  if (!b) return;
+  libState.currentBookId = id;
+  document.getElementById("book-detail-body").innerHTML = `
+    <div class="lib-detail-cover">${bookCoverHTML(b, true)}</div>
+    <div class="lib-detail-head">
+      <h2>${escapeHtml(b.title)}</h2>
+      <p>${escapeHtml(b.author || "Autor não informado")}</p>
+    </div>
+    <div class="lib-detail-stats">
+      <div><span>Páginas</span><b>${b.pages || "—"}</b></div>
+      <div><span>Arquivo</span><b>PDF · ${fmtFileSize(b.size)}</b></div>
+      <div><span>Tema</span><b>${escapeHtml(b.theme || "Outros")}</b></div>
+    </div>
+    <div class="card lib-detail-about">
+      <h3>Sobre o livro</h3>
+      <p>${b.summary ? escapeHtml(b.summary) : `<span class="ins-card-sub">Sem descrição. Toque em Editar para escrever uma.</span>`}</p>
+      <p class="ins-card-sub">Adicionado em ${new Date(b.addedAt).toLocaleDateString("pt-BR")} · ${escapeHtml(b.fileName || "")}</p>
+    </div>`;
+  switchActiveView("book-detail");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function useBookFile(mode) {
+  const b = libState.books.find((x) => x.id === libState.currentBookId);
+  if (!b) return;
+  const blob = await getBookFile(b.id).catch(() => null);
+  if (!blob) {
+    showToast("Arquivo não encontrado neste aparelho.");
+    return;
+  }
+  const url = URL.createObjectURL(blob);
+  if (mode === "read") {
+    const w = window.open(url, "_blank");
+    if (!w) location.href = url;
+  } else {
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = b.fileName || `${b.title}.pdf`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+  }
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  b.openedAt = Date.now();
+  saveBookMeta(b).catch(() => {});
+}
+
+function openBookEditModal(id) {
+  const b = libState.books.find((x) => x.id === id);
+  if (!b) return;
+  libState.editingId = id;
+  document.getElementById("book-edit-name").value = b.title || "";
+  document.getElementById("book-edit-author").value = b.author || "";
+  document.getElementById("book-edit-theme").innerHTML = BOOK_THEMES.map((t) => `<option ${t === b.theme ? "selected" : ""}>${t}</option>`).join("");
+  document.getElementById("book-edit-summary").value = b.summary || "";
+  document.getElementById("book-edit-modal").classList.remove("hidden");
+}
+
+const closeBookEditModal = () => document.getElementById("book-edit-modal").classList.add("hidden");
+
+async function saveBookEdit() {
+  const b = libState.books.find((x) => x.id === libState.editingId);
+  if (!b) return closeBookEditModal();
+  const title = document.getElementById("book-edit-name").value.trim();
+  if (!title) {
+    showToast("Informe o título.");
+    return;
+  }
+  b.title = title;
+  b.author = document.getElementById("book-edit-author").value.trim();
+  b.theme = document.getElementById("book-edit-theme").value;
+  b.summary = document.getElementById("book-edit-summary").value.trim();
+  await saveBookMeta(b).catch(() => showToast("Não foi possível salvar."));
+  closeBookEditModal();
+  renderLibraryBooks();
+  if (document.getElementById("view-book-detail").classList.contains("active")) openBookDetail(b.id);
+}
+
+async function deleteBook() {
+  const b = libState.books.find((x) => x.id === libState.editingId);
+  if (!b) return;
+  if (!confirm(`Remover "${b.title}" deste aparelho? O arquivo PDF será apagado daqui.`)) return;
+  await libTx(["books", "files"], "readwrite", (tx) => {
+    tx.objectStore("books").delete(b.id);
+    tx.objectStore("files").delete(b.id);
+  }).catch(() => {});
+  closeBookEditModal();
+  await loadBooks();
+  renderLibraryBooks();
+  if (document.getElementById("view-book-detail").classList.contains("active")) switchActiveView("library");
+  showToast("Livro removido.");
+}
+
+/* ---------- Fichas técnicas ---------- */
+const kNum = (v) => {
+  const n = parseFloat(String(v ?? "").replace(/\./g, (m, i, s) => (s.includes(",") ? "" : m)).replace(",", "."));
+  return Number.isFinite(n) ? n : NaN;
+};
+const kPct = (v, d = 2) => (Number.isFinite(v) ? `${mktNum(v, d)}%` : "—");
+const kX = (v, d = 1) => (Number.isFinite(v) ? mktNum(v, d) : "—");
+const kBRL = (v) => (Number.isFinite(v) ? `R$ ${mktNum(v, 2)}` : "—");
+
+const KNOWLEDGE_NOTES = [
+  {
+    id: "pl",
+    theme: "Valuation",
+    title: "P/L além do preço sobre lucro",
+    summary: "Lucro recorrente, PEG, P/L de ciclo e a ligação com P/VP e ROE.",
+    lead: "O múltiplo mais citado do mercado e um dos mais fáceis de ler errado. O que decide a leitura é qual lucro está no denominador.",
+    formulas: [
+      ["P/L = Valor de mercado ÷ Lucro líquido 12m", "Lucro atribuível aos controladores, soma dos últimos 4 trimestres"],
+      ["L/P = 1 ÷ P/L", "Earnings yield: o lucro como taxa sobre o preço, comparável a juros"],
+      ["PEG = P/L ÷ crescimento do lucro (% a.a.)", "Ajusta o múltiplo pelo crescimento esperado; perto de 1 é a referência clássica"],
+      ["P/VP = P/L × ROE", "Identidade: liga o múltiplo de lucro ao de patrimônio"]
+    ],
+    blocks: [
+      {
+        title: "Lucro contábil × lucro recorrente",
+        text: "O lucro do balanço inclui efeitos que não se repetem. O P/L ajustado tira estes itens do denominador:",
+        items: [
+          "Ganho ou perda na venda de ativos e participações",
+          "Impairment (baixa contábil de ativos)",
+          "Créditos tributários e decisões judiciais pontuais",
+          "Variação cambial sobre dívida em moeda estrangeira",
+          "Efeito de mudança de alíquota em impostos diferidos"
+        ]
+      }
+    ],
+    traps: [
+      ["Empresas cíclicas", "No pico do ciclo (commodities, siderurgia) o lucro está alto e o P/L parece baixo justamente quando o risco de queda é maior. Use o lucro médio de um ciclo inteiro."],
+      ["Bancos e seguradoras", "O lucro depende de provisões e alavancagem. P/VP lido junto com o ROE costuma dizer mais que o P/L isolado."],
+      ["Holdings", "O lucro vem da equivalência patrimonial das controladas. Compare também o desconto sobre o valor de mercado das participações."],
+      ["Crescimento alto", "P/L alto pode ser barato se o lucro cresce rápido e com retorno alto sobre o capital. O PEG coloca os dois na mesma conta."],
+      ["Prejuízo ou lucro perto de zero", "O P/L fica negativo ou explode. Nesses casos EV/EBITDA ou EV/Receita são mais úteis."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["price", "Preço (R$)", "30"],
+        ["lpa", "LPA 12m (R$)", "3"],
+        ["g", "Crescimento (% a.a.)", "8"]
+      ],
+      compute: ({ price, lpa, g }) => {
+        const pl = price > 0 && lpa ? price / lpa : NaN;
+        return [
+          ["P/L", kX(pl)],
+          ["L/P", kPct(price > 0 ? (lpa / price) * 100 : NaN, 1)],
+          ["PEG", pl > 0 && g > 0 ? kX(pl / g, 2) : "—"]
+        ];
+      }
+    },
+    live: "pl",
+    related: ["ebitda", "roic-wacc", "premio-risco", "dy-payout"],
+    refs: ["Aswath Damodaran — Avaliação de Investimentos", "Benjamin Graham e David Dodd — Security Analysis", "Koller, Goedhart e Wessels — Valuation (McKinsey)"],
+    sources: "Demonstrações financeiras (CVM), cotações (B3)."
+  },
+  {
+    id: "inflacao-implicita",
+    theme: "Juros e macro",
+    title: "Inflação implícita",
+    summary: "O que o Prefixado contra o IPCA+ revela sobre a inflação esperada.",
+    lead: "A diferença entre a taxa de um título prefixado e a de um IPCA+ de prazo parecido é a inflação que deixa os dois empatados. É a forma mais direta de ler a expectativa de inflação embutida nos preços do mercado.",
+    formulas: [
+      ["Implícita = (1 + Prefixado) ÷ (1 + Juro real) − 1", "Equação de Fisher; use taxas anuais e vencimentos próximos"],
+      ["Implícita ≈ Prefixado − Juro real", "Aproximação que superestima um pouco quando os juros são altos"]
+    ],
+    blocks: [
+      {
+        title: "Como usar",
+        items: [
+          "Se você acha que o IPCA médio até o vencimento ficará acima da implícita, o IPCA+ tende a render mais que o Prefixado.",
+          "Se acha que ficará abaixo, o Prefixado tende a ganhar.",
+          "Compare a implícita com a projeção do Boletim Focus (Banco Central) para os mesmos anos."
+        ]
+      },
+      {
+        title: "Por que não é só expectativa",
+        text: "A implícita embute também um prêmio de risco inflacionário: quem compra o Prefixado exige ser pago pela incerteza da inflação. Por isso ela costuma ficar acima da expectativa pura, principalmente nos prazos longos."
+      }
+    ],
+    traps: [
+      ["Vencimentos diferentes", "O Tesouro Direto raramente tem Prefixado e IPCA+ com a mesma data. Diferença de meses distorce pouco; de anos, distorce bastante."],
+      ["Juros semestrais", "Títulos com cupom têm duration menor que os sem cupom do mesmo vencimento. Compare sem cupom com sem cupom."],
+      ["Defasagem do IPCA", "O VNA do IPCA+ usa o IPCA com defasagem de cerca de um mês e projeção no mês corrente."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["pre", "Prefixado (% a.a.)", "13,6"],
+        ["real", "IPCA+ (% a.a.)", "7,2"]
+      ],
+      compute: ({ pre, real }) => [
+        ["Implícita", kPct(((1 + pre / 100) / (1 + real / 100) - 1) * 100)],
+        ["Aproximação", kPct(pre - real)]
+      ]
+    },
+    live: "breakeven",
+    related: ["duration", "premio-risco", "paridade-juros"],
+    refs: ["Frederic Mishkin — Moeda, Bancos e Mercados Financeiros", "Olivier Blanchard — Macroeconomia"],
+    sources: "Preços e taxas do Tesouro Direto (Tesouro Transparente)."
+  },
+  {
+    id: "duration",
+    theme: "Renda fixa",
+    title: "Duration e marcação a mercado",
+    summary: "Quanto um título oscila quando a curva de juros anda 1 ponto.",
+    lead: "Título de renda fixa tem preço todo dia. Se os juros sobem, o preço cai; se caem, sobe. A duration mede essa sensibilidade e explica por que um IPCA+ longo pode oscilar como ação.",
+    formulas: [
+      ["Duration de Macaulay = Σ (t × VP do fluxo t) ÷ Preço", "Prazo médio dos fluxos, ponderado pelo valor presente; num título sem cupom é o próprio prazo"],
+      ["Duration modificada = Macaulay ÷ (1 + taxa)", "Variação % do preço para cada 1 ponto de taxa"],
+      ["ΔPreço % ≈ − Duration modificada × ΔTaxa", "Aproximação linear; a convexidade torna a queda menor e a alta maior que a reta"]
+    ],
+    blocks: [
+      {
+        title: "Na prática",
+        items: [
+          "Prefixado de 5 anos a 13%: duration modificada ≈ 4,4. Alta de 1 ponto nos juros ≈ queda de 4,4% no preço.",
+          "IPCA+ de 20 anos a 7%: duration modificada ≈ 18,7. Alta de 1 ponto no juro real ≈ queda perto de 17% no preço (já com a convexidade).",
+          "Levado até o vencimento, o título paga a taxa contratada: a marcação a mercado só vira perda ou ganho se você vender antes.",
+          "Versões com juros semestrais devolvem caixa antes e têm duration menor que as sem cupom do mesmo vencimento."
+        ]
+      }
+    ],
+    traps: [
+      ["Tesouro Selic", "Tem duration quase zero porque acompanha a Selic diária; oscila apenas com o ágio ou deságio, que é pequeno."],
+      ["Recompra do Tesouro", "O Tesouro Direto recompra pelo preço de mercado com spread entre taxa de compra e venda; a rentabilidade bruta de curto prazo pode ficar negativa."],
+      ["CDB prefixado", "Também tem duration, mas sem liquidez diária o preço não aparece. Vender antes no mercado secundário mostra a marcação."]
+    ],
+    calc: {
+      title: "Calcule (título sem cupom)",
+      inputs: [
+        ["anos", "Prazo (anos)", "5"],
+        ["taxa", "Taxa atual (% a.a.)", "13"],
+        ["choque", "Variação da taxa (p.p.)", "1"]
+      ],
+      compute: ({ anos, taxa, choque }) => {
+        const y = taxa / 100;
+        const dmod = anos / (1 + y);
+        const exato = (Math.pow((1 + y) / (1 + y + choque / 100), anos) - 1) * 100;
+        return [
+          ["Duration mod.", kX(dmod, 2)],
+          ["Aprox. linear", kPct(-dmod * choque)],
+          ["Variação exata", kPct(exato)]
+        ];
+      }
+    },
+    related: ["inflacao-implicita", "premio-risco"],
+    refs: ["Frank Fabozzi — Bond Markets, Analysis, and Strategies", "John C. Hull — Opções, Futuros e Outros Derivativos"],
+    sources: "Metodologia de cálculo do Tesouro Direto e B3."
+  },
+  {
+    id: "ebitda",
+    theme: "Valuation",
+    title: "EBITDA ajustado e IFRS 16",
+    summary: "O que entra no ajuste, por que EBITDA não é caixa e o EV/EBITDA.",
+    lead: "EBITDA (LAJIDA) mede o resultado da operação antes de juros, impostos, depreciação e amortização. É útil para comparar operações com estruturas de capital diferentes, desde que se saiba o que ele deixa de fora.",
+    formulas: [
+      ["EBITDA = EBIT + Depreciação + Amortização", "EBIT = lucro operacional antes do resultado financeiro e dos impostos"],
+      ["EV = Valor de mercado + Dívida líquida + Minoritários", "Valor da empresa para todos os financiadores"],
+      ["EV/EBITDA", "Múltiplo que não depende de quanto a empresa usa dívida"],
+      ["Dívida líquida ÷ EBITDA", "Anos de geração operacional para quitar a dívida; covenants costumam ficar entre 2,5x e 3,5x"]
+    ],
+    blocks: [
+      {
+        title: "IFRS 16 (desde 2019)",
+        text: "Contratos de aluguel deixaram de ser despesa operacional: viram depreciação do direito de uso e juros do passivo de arrendamento. Resultado: o EBITDA sobe, principalmente em varejo, aéreas, hospitais e locação. Para comparar com anos anteriores ou com empresas que reportam 'pré-IFRS 16', some o passivo de arrendamento à dívida ou use o EBITDA ex-IFRS 16."
+      },
+      {
+        title: "O que costuma entrar no 'ajustado'",
+        items: ["Impairment e baixas de ativos", "Ganhos ou perdas na venda de ativos", "Custos de reestruturação e de aquisição", "Remuneração em ações (alguns retiram, outros não)", "Efeitos de equivalência patrimonial"]
+      }
+    ],
+    traps: [
+      ["EBITDA não é caixa", "Ignora capex, variação do capital de giro, juros e impostos. Empresas intensivas em capital (telecom, siderurgia) podem ter EBITDA alto e pouco caixa livre."],
+      ["Ajustes generosos", "Itens 'não recorrentes' que aparecem todo ano são recorrentes. Confira a conciliação que a empresa publica com o lucro."],
+      ["Bancos e seguradoras", "Juros são a receita do negócio; EBITDA não se aplica. Use P/L, P/VP e ROE."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["mcap", "Valor de mercado (R$ mi)", "10000"],
+        ["divida", "Dívida líquida (R$ mi)", "3000"],
+        ["ebitda", "EBITDA 12m (R$ mi)", "2000"]
+      ],
+      compute: ({ mcap, divida, ebitda }) => {
+        const ev = mcap + divida;
+        return [
+          ["EV", `R$ ${mktNum(ev, 0)} mi`],
+          ["EV/EBITDA", ebitda > 0 ? kX(ev / ebitda) : "—"],
+          ["Dív. líq./EBITDA", ebitda > 0 ? `${kX(divida / ebitda)}x` : "—"]
+        ];
+      }
+    },
+    related: ["pl", "roic-wacc"],
+    refs: ["Aswath Damodaran — Avaliação de Investimentos", "Eliseu Martins, Josedilton Diniz e Gilberto Miranda — Análise Didática das Demonstrações Contábeis"],
+    sources: "Demonstrações financeiras e releases de resultado (CVM)."
+  },
+  {
+    id: "roic-wacc",
+    theme: "Valuation",
+    title: "ROIC contra WACC",
+    summary: "Quando o crescimento cria valor e quando destrói.",
+    lead: "Uma empresa só cria valor quando o retorno sobre o capital que ela investe (ROIC) é maior que o custo desse capital (WACC). Crescer com ROIC abaixo do WACC aumenta o lucro e destrói valor ao mesmo tempo.",
+    formulas: [
+      ["ROIC = NOPAT ÷ Capital investido", "NOPAT = EBIT × (1 − alíquota); no Brasil a alíquota nominal de IR + CSLL é 34%"],
+      ["Capital investido = Patrimônio líquido + Dívida líquida", "Visão do financiamento; pela visão operacional, capital de giro + imobilizado + intangível"],
+      ["WACC = E/(D+E) × Ke + D/(D+E) × Kd × (1 − t)", "Média do custo do capital próprio e da dívida após impostos"],
+      ["Ke = Taxa livre de risco + β × Prêmio de mercado", "CAPM; no Brasil é comum partir do juro do Tesouro"],
+      ["Valor criado (EVA) = (ROIC − WACC) × Capital investido", "Lucro econômico do ano"]
+    ],
+    blocks: [
+      {
+        title: "Leitura",
+        items: [
+          "ROIC acima do WACC por muitos anos indica vantagem competitiva (marca, escala, custo, rede).",
+          "Com ROIC igual ao WACC, crescer não muda o valor da empresa.",
+          "ROE alto pode vir só de alavancagem; o ROIC tira esse efeito ao olhar todo o capital."
+        ]
+      }
+    ],
+    traps: [
+      ["Ágio de aquisições", "Incluir ou não o goodwill no capital investido muda muito o ROIC de quem cresce comprando empresas."],
+      ["WACC é estimativa", "Beta e prêmio de mercado variam conforme a fonte. Teste uma faixa de WACC em vez de um número só."],
+      ["Ano isolado", "Use média de vários anos, principalmente em setores cíclicos."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["ebit", "EBIT 12m (R$ mi)", "1500"],
+        ["capital", "Capital investido (R$ mi)", "8000"],
+        ["aliq", "Alíquota (%)", "34"],
+        ["wacc", "WACC (% a.a.)", "13"]
+      ],
+      compute: ({ ebit, capital, aliq, wacc }) => {
+        const roic = capital > 0 ? ((ebit * (1 - aliq / 100)) / capital) * 100 : NaN;
+        const eva = ((roic - wacc) / 100) * capital;
+        return [
+          ["ROIC", kPct(roic, 1)],
+          ["ROIC − WACC", Number.isFinite(roic) ? `${mktNum(roic - wacc, 1)} p.p.` : "—"],
+          ["Valor criado", Number.isFinite(eva) ? `R$ ${mktNum(eva, 0)} mi` : "—"]
+        ];
+      }
+    },
+    related: ["pl", "ebitda", "premio-risco"],
+    refs: ["Koller, Goedhart e Wessels — Valuation (McKinsey)", "Alexandre Assaf Neto — Finanças Corporativas e Valor", "Aswath Damodaran — Narrativa e Números"],
+    sources: "Demonstrações financeiras (CVM)."
+  },
+  {
+    id: "dy-payout",
+    theme: "Dividendos",
+    title: "DY sustentável e payout",
+    summary: "Lucro contra caixa, crescimento possível e o DY comparado ao juro real.",
+    lead: "Dividend yield alto atrai, mas o que importa é se ele se repete. Payout, geração de caixa e retorno sobre o patrimônio dizem quanto a empresa consegue pagar sem deixar de crescer.",
+    formulas: [
+      ["DY = Proventos 12m por ação ÷ Preço", "Dividendos + JCP brutos pagos nos últimos 12 meses"],
+      ["Payout = Proventos ÷ Lucro líquido", "Parte do lucro distribuída"],
+      ["DY = Payout ÷ P/L", "Liga o DY ao preço e à política de distribuição"],
+      ["Crescimento sustentável g = ROE × (1 − Payout)", "Quanto o lucro pode crescer só com o que fica retido"]
+    ],
+    blocks: [
+      {
+        title: "O que olhar",
+        items: [
+          "Fluxo de caixa livre cobre os proventos? Dividendo pago com dívida não se sustenta.",
+          "Payout acima de 100% por mais de um ano consome o patrimônio.",
+          "A Lei das S.A. exige um dividendo mínimo definido no estatuto; 25% do lucro ajustado é o mais comum.",
+          "Como o lucro tende a acompanhar a inflação ao longo do tempo, compare o DY com o juro real do Tesouro IPCA+, não com a Selic."
+        ]
+      }
+    ],
+    traps: [
+      ["Dividendo extraordinário", "Venda de ativo ou lucro pontual infla o DY de 12 meses. Veja o histórico de 5 anos."],
+      ["DY alto por queda do preço", "Se o preço caiu por piora do negócio, o dividendo futuro tende a cair também."],
+      ["Estatais", "A distribuição depende também de decisões do controlador público e pode mudar de um ano para outro."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["prov", "Proventos 12m (R$/ação)", "1,2"],
+        ["price", "Preço (R$)", "20"],
+        ["lpa", "LPA 12m (R$)", "2"],
+        ["roe", "ROE (%)", "18"]
+      ],
+      compute: ({ prov, price, lpa, roe }) => {
+        const payout = lpa > 0 ? prov / lpa : NaN;
+        return [
+          ["DY", kPct(price > 0 ? (prov / price) * 100 : NaN)],
+          ["Payout", kPct(payout * 100, 0)],
+          ["g sustentável", Number.isFinite(payout) && roe ? kPct(roe * (1 - payout), 1) : "—"]
+        ];
+      }
+    },
+    live: "dy",
+    related: ["dividendos-jcp", "pl", "premio-risco"],
+    refs: ["Décio Bazin — Faça Fortuna com Ações, Antes que Seja Tarde", "Luiz Barsi Filho — O Rei dos Dividendos", "Aswath Damodaran — Avaliação de Investimentos"],
+    sources: "Proventos (B3), demonstrações financeiras (CVM)."
+  },
+  {
+    id: "premio-risco",
+    theme: "Juros e macro",
+    title: "Prêmio de risco da bolsa",
+    summary: "L/P da bolsa menos o juro real: quanto a bolsa paga acima do Tesouro.",
+    lead: "O inverso do P/L (L/P) funciona como uma taxa de retorno real aproximada das ações. Comparado ao juro real do Tesouro IPCA+, mostra quanto a bolsa paga a mais pelo risco extra.",
+    formulas: [
+      ["Prêmio ≈ L/P do mercado − Juro real longo", "Use o L/P de um índice amplo e um IPCA+ de prazo longo"],
+      ["L/P = Lucro total ÷ Valor de mercado total", "Ponderado por valor de mercado, como um índice"],
+      ["CAPE = Preço ÷ média de 10 anos do lucro real", "Versão de Shiller que suaviza o ciclo"]
+    ],
+    blocks: [
+      {
+        title: "Leitura",
+        items: [
+          "Prêmio alto: as ações estão baratas em relação à renda fixa, ou o mercado vê mais risco à frente.",
+          "Prêmio baixo ou negativo: a renda fixa sem risco de crédito paga quase o mesmo que a bolsa.",
+          "Compare o prêmio com o próprio histórico, mais do que com um número fixo."
+        ]
+      }
+    ],
+    traps: [
+      ["Peso das commodities", "Petróleo e mineração pesam muito na bolsa brasileira; o lucro desses setores é cíclico e distorce o L/P do índice."],
+      ["Lucro de um ano só", "Num ano de lucro excepcional o prêmio parece alto. Use lucro médio ou CAPE."],
+      ["Juro nominal × real", "Compare o L/P com juro real (IPCA+), não com a Selic, porque o lucro das empresas acompanha a inflação no longo prazo."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["pl", "P/L do índice", "8"],
+        ["real", "Juro real IPCA+ (% a.a.)", "7,2"]
+      ],
+      compute: ({ pl, real }) => {
+        const lp = pl > 0 ? 100 / pl : NaN;
+        return [
+          ["L/P", kPct(lp, 1)],
+          ["Prêmio", Number.isFinite(lp) ? `${mktNum(lp - real, 1)} p.p.` : "—"]
+        ];
+      }
+    },
+    live: "premio",
+    related: ["pl", "inflacao-implicita", "dy-payout"],
+    refs: ["Robert Shiller — Exuberância Irracional", "Howard Marks — O Mais Importante para o Investidor", "Bodie, Kane e Marcus — Investimentos"],
+    sources: "Cotações e fundamentos (B3, CVM), taxas do Tesouro Direto."
+  },
+  {
+    id: "fii-caprate",
+    theme: "FIIs",
+    title: "Cap rate e vacância",
+    summary: "Vacância física contra financeira e o P/VP de tijolo e de papel.",
+    lead: "Em fundos imobiliários de tijolo o que paga a conta é o aluguel líquido dos imóveis. Cap rate, vacância e o desconto sobre o valor patrimonial ajudam a separar fundo barato de fundo problemático.",
+    formulas: [
+      ["Cap rate = NOI anual ÷ Valor do imóvel", "NOI = aluguel recebido − custos do imóvel não repassados ao inquilino"],
+      ["Cap rate implícito = NOI ÷ (Valor de mercado do fundo + Dívida − Caixa)", "O cap rate que você compra pelo preço da cota"],
+      ["Vacância física = Área vaga ÷ ABL", "ABL = área bruta locável"],
+      ["Vacância financeira = Aluguel perdido ÷ Aluguel potencial", "Inclui inadimplência e carências; mostra o impacto no caixa"]
+    ],
+    blocks: [
+      {
+        title: "Tijolo × papel",
+        items: [
+          "Tijolo: P/VP abaixo de 1 pode indicar desconto sobre os laudos, mas o valor patrimonial vem de avaliações anuais e pode estar desatualizado.",
+          "Papel (CRI): o rendimento acompanha CDI ou IPCA mais spread. Veja indexador, LTV, garantias e concentração em devedores.",
+          "Contratos atípicos (longos, com multa alta) dão previsibilidade; típicos são renegociados a cada revisional."
+        ]
+      },
+      {
+        title: "Tributação",
+        text: "Rendimentos seguem isentos para pessoa física quando o fundo e o cotista cumprem os requisitos da lei (cotas negociadas em bolsa, pelo menos 100 cotistas e cotista com menos de 10% das cotas). Ganho na venda da cota paga 20%."
+      }
+    ],
+    traps: [
+      ["Renda mínima garantida", "Garantia do vendedor infla o rendimento por um período; depois dela o dividendo pode cair."],
+      ["Vacância concentrada", "Um único inquilino grande saindo muda a vacância de uma vez. Veja a concentração de receita."],
+      ["Rendimento × lucro", "FII distribui ao menos 95% do lucro caixa semestral; pagar acima disso por muito tempo consome reservas."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["noi", "NOI mensal (R$ mil)", "800"],
+        ["valor", "Valor do imóvel (R$ mi)", "110"]
+      ],
+      compute: ({ noi, valor }) => [
+        ["NOI anual", `R$ ${mktNum((noi * 12) / 1000, 1)} mi`],
+        ["Cap rate", kPct(valor > 0 ? ((noi * 12) / 1000 / valor) * 100 : NaN)]
+      ]
+    },
+    related: ["dy-payout", "duration"],
+    refs: ["Alexandre Assaf Neto — Mercado Financeiro"],
+    sources: "Informes mensais dos fundos (CVM e B3)."
+  },
+  {
+    id: "paridade-juros",
+    theme: "Câmbio",
+    title: "Paridade de juros",
+    summary: "Por que o dólar futuro é mais caro e como o dólar reage ao Copom e ao Fed.",
+    lead: "O preço do dólar para uma data futura não é uma previsão: é o dólar de hoje corrigido pela diferença de juros entre Brasil e Estados Unidos. Essa mesma diferença explica boa parte da reação do câmbio às decisões dos bancos centrais.",
+    formulas: [
+      ["Dólar futuro = Dólar à vista × (1 + juro BR)^t ÷ (1 + juro EUA)^t", "Paridade coberta; t em anos"],
+      ["Variação esperada ≈ juro BR − juro EUA", "Paridade descoberta: a teoria que falha com frequência"],
+      ["Cupom cambial", "Juro em dólar no mercado brasileiro; inclui o risco-país"]
+    ],
+    blocks: [
+      {
+        title: "Leitura",
+        items: [
+          "Copom sobe a Selic: o diferencial aumenta, atrai capital e tende a valorizar o real, mantido o resto.",
+          "Fed sobe os juros: o diferencial diminui e o dólar tende a subir aqui.",
+          "Risco fiscal ou político eleva o prêmio de risco e pode anular o efeito do juro alto.",
+          "Carry trade: tomar emprestado onde o juro é baixo e aplicar no real funciona enquanto o câmbio fica estável; quando a aversão a risco sobe, a saída é rápida."
+        ]
+      }
+    ],
+    traps: [
+      ["Dólar futuro não é previsão", "A diferença entre o futuro e o à vista é custo de carregamento, não aposta do mercado."],
+      ["Juro nominal × real", "O diferencial que atrai capital é o real; inflação alta aqui come parte dele."],
+      ["Investimento no exterior", "Ao comprar ativos em dólar você troca risco de juros por risco cambial; o retorno em reais soma os dois."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["spot", "Dólar à vista (R$)", "5,40"],
+        ["br", "Juro Brasil (% a.a.)", "13,5"],
+        ["us", "Juro EUA (% a.a.)", "4"],
+        ["meses", "Prazo (meses)", "12"]
+      ],
+      compute: ({ spot, br, us, meses }) => {
+        const t = meses / 12;
+        const fwd = spot * Math.pow(1 + br / 100, t) / Math.pow(1 + us / 100, t);
+        return [
+          ["Dólar futuro", kBRL(fwd)],
+          ["Diferença", kPct(spot > 0 ? (fwd / spot - 1) * 100 : NaN)]
+        ];
+      }
+    },
+    related: ["inflacao-implicita", "premio-risco"],
+    refs: ["Frederic Mishkin — Moeda, Bancos e Mercados Financeiros", "John C. Hull — Opções, Futuros e Outros Derivativos"],
+    sources: "B3 (contratos de dólar e DI), Banco Central."
+  },
+  {
+    id: "dividendos-jcp",
+    theme: "Impostos",
+    title: "Dividendos, JCP e a regra de 2026",
+    summary: "Retenção de 10% acima de R$ 50 mil por mês, JCP a 17,5% e ganho de capital.",
+    lead: "Desde 2026 dividendos deixaram de ser totalmente isentos para quem recebe valores altos, e o JCP passou a ter retenção maior. Para a maior parte dos investidores pessoa física, pouco muda; vale saber onde estão os limites.",
+    formulas: [
+      ["Dividendos: isentos até R$ 50 mil por mês, por empresa pagadora", "Acima disso, a empresa retém 10% sobre o total pago no mês (Lei 15.270/2025)"],
+      ["JCP: IR retido na fonte de 17,5%", "Era 15% até 2025 (alteração da LC 224/2025)"],
+      ["Ações: vendas até R$ 20 mil no mês são isentas", "Acima, 15% sobre o ganho em operações comuns; day trade paga 20% sem isenção"]
+    ],
+    blocks: [
+      {
+        title: "Dividendos acima de R$ 50 mil",
+        items: [
+          "A retenção de 10% é uma antecipação: entra como crédito na declaração anual.",
+          "Vale por empresa pagadora e por pessoa física: R$ 40 mil de cada uma de duas empresas no mesmo mês não sofrem retenção.",
+          "Quem tem renda total acima de R$ 600 mil no ano passa pelo imposto mínimo, com alíquota que sobe até 10% a partir de R$ 1,2 milhão, descontando o que já foi pago.",
+          "Há um redutor para que a soma do imposto da empresa e da pessoa física não passe do limite da lei (34% para a maioria das empresas).",
+          "Lucros de até 2025 com distribuição aprovada até 31/12/2025 ficaram fora da retenção, nas condições da lei."
+        ]
+      },
+      {
+        title: "Por que a empresa paga JCP",
+        text: "O JCP é despesa dedutível: a empresa economiza até 34% de IR e CSLL sobre o valor, limitado à TJLP sobre o patrimônio. O acionista paga 17,5% na fonte, então ainda sobra ganho fiscal no conjunto. O preço da ação é ajustado na data ex pelo valor bruto."
+      },
+      {
+        title: "Ganho de capital",
+        items: [
+          "Prejuízo em operações comuns só compensa lucro de operações comuns; day trade compensa day trade.",
+          "DARF (código 6015) até o último dia útil do mês seguinte à venda com lucro tributável.",
+          "ETFs de ações não têm a isenção de R$ 20 mil; FIIs pagam 20% sobre o ganho na venda."
+        ]
+      }
+    ],
+    traps: [
+      ["Regras em discussão", "Há projetos no Congresso para mudar a tributação de dividendos. Confira a regra vigente antes de decisões grandes."],
+      ["Isenção de R$ 20 mil", "O limite é sobre o valor total vendido no mês, não sobre o lucro."],
+      ["Simples Nacional", "A aplicação da nova retenção a lucros de empresas do Simples ainda gera debate."]
+    ],
+    calc: {
+      title: "Calcule",
+      inputs: [
+        ["div", "Dividendos de 1 empresa no mês (R$)", "60000"],
+        ["jcp", "JCP bruto recebido (R$)", "1000"]
+      ],
+      compute: ({ div, jcp }) => {
+        const ret = div > 50000 ? div * 0.1 : 0;
+        return [
+          ["Retenção dividendos", kBRL(ret)],
+          ["JCP líquido", kBRL(jcp * (1 - 0.175))]
+        ];
+      }
+    },
+    related: ["dy-payout", "pl"],
+    refs: ["Lei 15.270/2025", "Lei Complementar 224/2025", "Receita Federal — Perguntas e Respostas IRPF"],
+    sources: "Lei 15.270/2025 e LC 224/2025 (Planalto). Regras conferidas em dezembro de 2026; podem mudar."
+  }
+];
+
+/* ---------- Dados ao vivo usados nas fichas ---------- */
+function knowledgeUniverse() {
+  const map = new Map();
+  ASSET_CATALOG.filter((a) => a.type === "Ações").forEach((a) =>
+    map.set(a.ticker, { ticker: a.ticker, sector: a.sector, pl: a.pl, dy: a.dy, cap: (a.marketCapB || 0) * 1e9 })
+  );
+  Object.entries(rankingData.byTicker || {}).forEach(([t, v]) => {
+    const f = v?.data;
+    if (!f || !(f.marketCap > 0)) return;
+    const prev = map.get(t) || {};
+    if (prev.ticker || /^[A-Z]{4}\d{1,2}$/.test(t)) {
+      map.set(t, {
+        ticker: t,
+        sector: prev.sector || YAHOO_SECTOR_PT[f.sector] || f.sector,
+        pl: Number.isFinite(f.pl) ? f.pl : prev.pl,
+        dy: Number.isFinite(f.dy) ? f.dy : prev.dy,
+        cap: f.marketCap
+      });
+    }
+  });
+  // Uma classe por empresa (evita contar ITUB3 e ITUB4 duas vezes)
+  const byCompany = new Map();
+  [...map.values()].forEach((x) => {
+    const k = x.ticker.slice(0, 4);
+    if (!byCompany.has(k) || (byCompany.get(k).cap || 0) < (x.cap || 0)) byCompany.set(k, x);
+  });
+  return [...byCompany.values()].filter((x) => x.cap > 0);
+}
+
+function knowledgeMarketStats() {
+  const u = knowledgeUniverse();
+  let cap = 0, earn = 0, divs = 0, capDy = 0;
+  u.forEach((x) => {
+    if (x.pl > 0) {
+      cap += x.cap;
+      earn += x.cap / x.pl;
+    }
+    if (Number.isFinite(x.dy) && x.dy >= 0) {
+      capDy += x.cap;
+      divs += (x.cap * x.dy) / 100;
+    }
+  });
+  const sectors = new Map();
+  u.filter((x) => x.pl > 0 && x.pl < 200 && x.sector && x.sector !== "—").forEach((x) => {
+    if (!sectors.has(x.sector)) sectors.set(x.sector, []);
+    sectors.get(x.sector).push(x.pl);
+  });
+  const median = (a) => {
+    const s = a.slice().sort((p, q) => p - q);
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  };
+  return {
+    count: u.length,
+    lp: cap > 0 ? (earn / cap) * 100 : NaN,
+    dy: capDy > 0 ? (divs / capDy) * 100 : NaN,
+    sectors: [...sectors.entries()]
+      .filter(([, v]) => v.length >= 2)
+      .map(([name, v]) => ({ name, pl: median(v), n: v.length }))
+      .sort((a, b) => b.n - a.n)
+      .slice(0, 8)
+  };
+}
+
+async function loadKnowledgeLive() {
+  if (!hasDataProxy()) return null;
+  const payload = await toolCached("kn-tesouro", () => proxyFetch("/tesouro", {}, 25000), 3 * 3600 * 1000).catch(() => null);
+  const titles = payload?.titulos || [];
+  if (!titles.length) return null;
+  const now = Date.now();
+  const years = (d) => (new Date(`${d}T00:00:00`).getTime() - now) / (365.25 * 86400000);
+  const pre = titles.filter((t) => t.tipo === "Tesouro Prefixado" && t.taxaCompra > 0 && years(t.vencimento) > 1);
+  const ipca = titles.filter((t) => t.tipo === "Tesouro IPCA+" && t.taxaCompra > 0 && years(t.vencimento) > 1);
+  // Par Prefixado × IPCA+ com vencimentos mais próximos (sem cupom)
+  let pair = null;
+  ipca.forEach((i) =>
+    pre.forEach((p) => {
+      const gap = Math.abs(years(i.vencimento) - years(p.vencimento));
+      if (!pair || gap < pair.gap) pair = { gap, pre: p, ipca: i };
+    })
+  );
+  // Juro real de referência: IPCA+ mais perto de 8 anos
+  const real = ipca.slice().sort((a, b) => Math.abs(years(a.vencimento) - 8) - Math.abs(years(b.vencimento) - 8))[0] || null;
+  return {
+    dataBase: payload.dataBase,
+    breakeven: pair
+      ? {
+          pre: pair.pre,
+          ipca: pair.ipca,
+          value: ((1 + pair.pre.taxaCompra / 100) / (1 + pair.ipca.taxaCompra / 100) - 1) * 100
+        }
+      : null,
+    real
+  };
+}
+
+const kYear = (d) => String(d || "").slice(0, 4);
+const kDate = (d) => (d ? d.split("-").reverse().join("/") : "");
+
+function liveBlockHTML(kind, live) {
+  const m = knowledgeMarketStats();
+  const real = live?.real;
+  const realTxt = real ? `IPCA+ ${kYear(real.vencimento)}` : "";
+  const rows = (cells) => `<div class="kn-live-grid">${cells.map(([l, v, cls]) => `<div><span>${l}</span><b class="${cls || ""}">${v}</b></div>`).join("")}</div>`;
+  const wrap = (src, body, note) =>
+    `<div class="kn-live"><div class="kn-live-top"><span class="kn-live-label">Ao vivo no app</span><span class="kn-live-src">${src}</span></div>${body}${note ? `<p class="kn-live-note">${note}</p>` : ""}</div>`;
+
+  if (kind === "breakeven") {
+    const b = live?.breakeven;
+    if (!b) return "";
+    return wrap(
+      `Tesouro Direto · ${kDate(live.dataBase)}`,
+      rows([
+        [`Prefixado ${kYear(b.pre.vencimento)}`, kPct(b.pre.taxaCompra)],
+        [`IPCA+ ${kYear(b.ipca.vencimento)}`, kPct(b.ipca.taxaCompra)],
+        ["Implícita", kPct(b.value), "kn-gold"]
+      ]),
+      "Taxas de compra do Tesouro Direto, nos vencimentos mais próximos entre os dois títulos sem cupom."
+    );
+  }
+  if (kind === "pl") {
+    const sec = m.sectors.length
+      ? `<div class="kn-table">
+          <div class="kn-tr kn-th"><span>Setor</span><span>P/L mediano</span><span>Empresas</span></div>
+          ${m.sectors.map((s) => `<div class="kn-tr"><span>${escapeHtml(s.name)}</span><span>${kX(s.pl)}</span><span>${s.n}</span></div>`).join("")}
+        </div>`
+      : "";
+    return (
+      (sec
+        ? `<div class="card kn-block"><h3>Referência por setor</h3><p class="ins-card-sub">Mediana do P/L positivo das empresas acompanhadas pelo app</p>${sec}</div>`
+        : "") +
+      (Number.isFinite(m.lp)
+        ? wrap(
+            `${m.count} empresas · Tesouro`,
+            rows([
+              ["L/P do conjunto", kPct(m.lp, 1)],
+              [realTxt ? `Juro real ${realTxt}` : "Juro real", real ? kPct(real.taxaCompra) : "—"],
+              ["Diferença", real ? `${mktNum(m.lp - real.taxaCompra, 1)} p.p.` : "—", "kn-gold"]
+            ]),
+            "L/P ponderado por valor de mercado das ações que o app acompanha (não é o Ibovespa oficial)."
+          )
+        : "")
+    );
+  }
+  if (kind === "dy" && Number.isFinite(m.dy)) {
+    return wrap(
+      `${m.count} empresas · Tesouro`,
+      rows([
+        ["DY do conjunto", kPct(m.dy)],
+        [realTxt ? `Juro real ${realTxt}` : "Juro real", real ? kPct(real.taxaCompra) : "—"],
+        ["Diferença", real ? `${mktNum(m.dy - real.taxaCompra, 1)} p.p.` : "—", "kn-gold"]
+      ]),
+      "DY de 12 meses ponderado por valor de mercado das ações que o app acompanha."
+    );
+  }
+  if (kind === "premio" && Number.isFinite(m.lp) && real) {
+    return wrap(
+      `${m.count} empresas · ${realTxt}`,
+      rows([
+        ["L/P do conjunto", kPct(m.lp, 1)],
+        [`Juro real ${realTxt}`, kPct(real.taxaCompra)],
+        ["Prêmio", `${mktNum(m.lp - real.taxaCompra, 1)} p.p.`, "kn-gold"]
+      ]),
+      "L/P ponderado por valor de mercado das ações que o app acompanha, contra a taxa de compra do Tesouro IPCA+."
+    );
+  }
+  return "";
+}
+
+/* ---------- Lista e ficha ---------- */
+function renderKnowledgeList() {
+  const q = normSearch(document.getElementById("lib-note-search")?.value);
+  renderPills("lib-note-themes", NOTE_THEMES, libState.noteTheme, "data-note-theme");
+  const list = KNOWLEDGE_NOTES.filter(
+    (n) =>
+      (libState.noteTheme === "Todos" || n.theme === libState.noteTheme) &&
+      (!q || normSearch(`${n.title} ${n.summary} ${n.lead} ${n.formulas.map((f) => f.join(" ")).join(" ")}`).includes(q))
+  );
+  document.getElementById("lib-note-list").innerHTML = list.length
+    ? list
+        .map(
+          (n) => `
+      <button type="button" class="kn-row" data-note-open="${n.id}">
+        <span class="kn-row-text">
+          <span class="kn-row-theme">${escapeHtml(n.theme)}</span>
+          <span class="kn-row-title">${escapeHtml(n.title)}</span>
+          <span class="kn-row-sub">${escapeHtml(n.summary)}</span>
+        </span>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+      </button>`
+        )
+        .join("")
+    : `<p class="ins-card-sub kn-none">Nenhuma ficha encontrada.</p>`;
+  renderDailyData();
+}
+
+function renderDailyData() {
+  const el = document.getElementById("lib-daily-data");
+  const b = libState.live?.breakeven;
+  if (!el) return;
+  if (!b || (libState.noteTheme !== "Todos" && libState.noteTheme !== "Juros e macro")) {
+    el.innerHTML = "";
+    return;
+  }
+  el.innerHTML = `
+    <button type="button" class="kn-daily" data-note-open="inflacao-implicita">
+      <span class="kn-live-top"><span class="kn-live-label">Dado do dia · Juros e macro</span><span class="kn-live-src">Tesouro Direto</span></span>
+      <span class="kn-daily-label">Inflação implícita · vencimento ${kYear(b.ipca.vencimento)}</span>
+      <span class="kn-daily-value">${kPct(b.value)} <small>a.a.</small></span>
+      <span class="kn-daily-note">Prefixado ${kYear(b.pre.vencimento)} a ${kPct(b.pre.taxaCompra)} contra IPCA+ ${kYear(b.ipca.vencimento)} a ${kPct(b.ipca.taxaCompra)}</span>
+    </button>`;
+}
+
+function calcHTML(n) {
+  if (!n.calc) return "";
+  return `
+    <div class="card kn-block kn-calc" data-calc-note="${n.id}">
+      <h3>${escapeHtml(n.calc.title)}</h3>
+      <div class="kn-calc-inputs">
+        ${n.calc.inputs
+          .map(
+            ([k, label, def]) => `
+          <div class="form-group">
+            <label for="kn-in-${k}">${escapeHtml(label)}</label>
+            <input type="text" inputmode="decimal" id="kn-in-${k}" data-calc-key="${k}" class="input-field" value="${escapeHtml(def)}" />
+          </div>`
+          )
+          .join("")}
+      </div>
+      <div class="kn-calc-out" id="kn-calc-out"></div>
+    </div>`;
+}
+
+function updateNoteCalc() {
+  const n = KNOWLEDGE_NOTES.find((x) => x.id === libState.currentNoteId);
+  const out = document.getElementById("kn-calc-out");
+  if (!n?.calc || !out) return;
+  const vals = {};
+  document.querySelectorAll("[data-calc-key]").forEach((i) => (vals[i.getAttribute("data-calc-key")] = kNum(i.value)));
+  let res = [];
+  try {
+    res = n.calc.compute(vals);
+  } catch (e) {}
+  out.innerHTML = res.map(([l, v]) => `<div><span>${escapeHtml(l)}</span><b>${escapeHtml(v)}</b></div>`).join("");
+}
+
+function openKnowledgeNote(id) {
+  const n = KNOWLEDGE_NOTES.find((x) => x.id === id);
+  if (!n) return;
+  libState.currentNoteId = id;
+  document.getElementById("note-theme-sub").textContent = n.theme;
+  const related = n.related.map((r) => KNOWLEDGE_NOTES.find((x) => x.id === r)).filter(Boolean);
+  document.getElementById("knowledge-note-body").innerHTML = `
+    <div class="kn-head">
+      <span class="kn-theme-pill">${escapeHtml(n.theme)}</span>
+      <h2>${escapeHtml(n.title)}</h2>
+      <p>${escapeHtml(n.lead)}</p>
+    </div>
+    <div class="kn-formulas">
+      <span class="kn-live-label">Fórmulas</span>
+      ${n.formulas.map(([f, note]) => `<div class="kn-formula"><b>${escapeHtml(f)}</b><span>${escapeHtml(note)}</span></div>`).join("")}
+    </div>
+    ${calcHTML(n)}
+    ${n.blocks
+      .map(
+        (b) => `
+      <div class="card kn-block">
+        <h3>${escapeHtml(b.title)}</h3>
+        ${b.text ? `<p>${escapeHtml(b.text)}</p>` : ""}
+        ${b.items ? `<ul class="kn-list">${b.items.map((i) => `<li>${escapeHtml(i)}</li>`).join("")}</ul>` : ""}
+      </div>`
+      )
+      .join("")}
+    <div class="card kn-block">
+      <h3>Quando o número engana</h3>
+      ${n.traps.map(([t, txt]) => `<div class="kn-trap"><b>${escapeHtml(t)}</b><span>${escapeHtml(txt)}</span></div>`).join("")}
+    </div>
+    <div id="kn-live-slot">${n.live ? liveBlockHTML(n.live, libState.live) : ""}</div>
+    ${
+      related.length
+        ? `<div class="kn-related"><h3>Veja também</h3><div class="kn-related-grid">${related
+            .map((r) => `<button type="button" class="kn-related-card" data-note-open="${r.id}"><span>${escapeHtml(r.theme)}</span><b>${escapeHtml(r.title)}</b></button>`)
+            .join("")}</div></div>`
+        : ""
+    }
+    ${n.refs?.length ? `<div class="card kn-block"><h3>Para aprofundar</h3><ul class="kn-list">${n.refs.map((r) => `<li>${escapeHtml(r)}</li>`).join("")}</ul></div>` : ""}
+    <p class="ins-card-sub tool-notes">Fontes: ${escapeHtml(n.sources)} Conteúdo informativo, não é recomendação de investimento.</p>`;
+  updateNoteCalc();
+  switchActiveView("knowledge-note");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (n.live && !libState.live) refreshKnowledgeLive();
+}
+
+async function refreshKnowledgeLive() {
+  const live = await loadKnowledgeLive().catch(() => null);
+  if (!live) return;
+  libState.live = live;
+  renderDailyData();
+  const n = KNOWLEDGE_NOTES.find((x) => x.id === libState.currentNoteId);
+  const slot = document.getElementById("kn-live-slot");
+  if (n?.live && slot && document.getElementById("view-knowledge-note").classList.contains("active")) slot.innerHTML = liveBlockHTML(n.live, live);
+}
+
+/* ---------- Abertura e eventos ---------- */
+function setLibraryTab(tab) {
+  libState.tab = tab;
+  document.querySelectorAll("[data-lib-tab]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-lib-tab") === tab));
+  document.getElementById("lib-panel-livros").classList.toggle("hidden", tab !== "livros");
+  document.getElementById("lib-panel-conhecimento").classList.toggle("hidden", tab !== "conhecimento");
+  if (tab === "conhecimento") {
+    renderKnowledgeList();
+    if (!libState.live) refreshKnowledgeLive();
+  }
+  renderLibraryBooks();
+}
+
+async function openLibraryView(tab = "livros", returnTo = "menu") {
+  state.libraryReturnView = returnTo;
+  switchActiveView("library");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  setLibraryTab(tab);
+  await loadBooks();
+  renderLibraryBooks();
+}
+
+function initLibrary() {
+  const addBtn = document.getElementById("btn-add-book");
+  if (!addBtn) return;
+  addBtn.dataset.label = addBtn.innerHTML;
+  const fileInput = document.getElementById("lib-file-input");
+  addBtn.addEventListener("click", () => fileInput.click());
+  fileInput.addEventListener("change", () => {
+    if (fileInput.files?.length) addBookFiles(fileInput.files);
+    fileInput.value = "";
+  });
+  document.querySelectorAll("[data-lib-tab]").forEach((b) => b.addEventListener("click", () => setLibraryTab(b.getAttribute("data-lib-tab"))));
+  document.getElementById("lib-book-search").addEventListener("input", renderLibraryBooks);
+  document.getElementById("lib-note-search").addEventListener("input", renderKnowledgeList);
+  document.getElementById("view-library").addEventListener("click", (e) => {
+    const bt = e.target.closest("[data-book-theme]");
+    if (bt) {
+      libState.bookTheme = bt.getAttribute("data-book-theme");
+      renderLibraryBooks();
+      return;
+    }
+    const nt = e.target.closest("[data-note-theme]");
+    if (nt) {
+      libState.noteTheme = nt.getAttribute("data-note-theme");
+      renderKnowledgeList();
+      return;
+    }
+    const book = e.target.closest("[data-book-open]");
+    if (book) return openBookDetail(book.getAttribute("data-book-open"));
+    const note = e.target.closest("[data-note-open]");
+    if (note) openKnowledgeNote(note.getAttribute("data-note-open"));
+  });
+  document.getElementById("view-knowledge-note").addEventListener("click", (e) => {
+    const note = e.target.closest("[data-note-open]");
+    if (note) openKnowledgeNote(note.getAttribute("data-note-open"));
+  });
+  document.getElementById("knowledge-note-body").addEventListener("input", (e) => {
+    if (e.target.matches("[data-calc-key]")) updateNoteCalc();
+  });
+  document.getElementById("btn-read-book").addEventListener("click", () => useBookFile("read"));
+  document.getElementById("btn-download-book").addEventListener("click", () => useBookFile("download"));
+  document.getElementById("btn-edit-book").addEventListener("click", () => openBookEditModal(libState.currentBookId));
+  document.getElementById("btn-close-book-modal").addEventListener("click", closeBookEditModal);
+  document.getElementById("book-edit-modal").addEventListener("click", (e) => {
+    if (e.target.id === "book-edit-modal") closeBookEditModal();
+  });
+  document.getElementById("btn-save-book").addEventListener("click", saveBookEdit);
+  document.getElementById("btn-delete-book").addEventListener("click", deleteBook);
+  document.getElementById("btn-back-from-library").addEventListener("click", () => {
+    const v = state.libraryReturnView || "menu";
+    if (v === "insights") renderInsightsHub();
+    switchActiveView(v);
+  });
+  document.getElementById("btn-back-from-book").addEventListener("click", () => {
+    renderLibraryBooks();
+    switchActiveView("library");
+  });
+  document.getElementById("btn-back-from-note").addEventListener("click", () => switchActiveView("library"));
+  document.getElementById("btn-open-library-insights")?.addEventListener("click", () => openLibraryView("livros", "insights"));
 }
 
 function syncInsightsTogglesUI() {

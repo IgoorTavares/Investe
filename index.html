@@ -783,6 +783,16 @@
           </div>
         </div>
 
+        <!-- Atalho: Livros e conhecimento -->
+        <button type="button" class="ins-card lib-shortcut" id="btn-open-library-insights">
+          <span class="lib-shortcut-books" aria-hidden="true"><i></i><i></i><i></i></span>
+          <span class="lib-shortcut-text">
+            <span class="ins-card-title">Livros e conhecimento</span>
+            <span class="ins-card-sub">Seus PDFs e fichas técnicas para consulta</span>
+          </span>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="color: var(--text-muted)"><polyline points="9 18 15 12 9 6"></polyline></svg>
+        </button>
+
         <!-- Push Permission Banner (Mobile / PWA) -->
         <div id="push-permission-banner" class="ins-card ins-push-banner">
           <div class="ins-row-between">
@@ -1366,6 +1376,88 @@
         </div>
       </section>
 
+      <!-- LIVROS E CONHECIMENTO -->
+      <section id="view-library" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-library" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Livros</h1>
+            <p class="insights-main-sub" id="library-sub">Seus PDFs e fichas técnicas</p>
+          </div>
+        </div>
+
+        <div class="segmented-control lib-seg">
+          <button type="button" class="seg-btn active" data-lib-tab="livros">Livros</button>
+          <button type="button" class="seg-btn" data-lib-tab="conhecimento">Conhecimento</button>
+        </div>
+
+        <!-- Aba Livros -->
+        <div id="lib-panel-livros">
+          <div class="prefix-input-box lib-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted)"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="text" id="lib-book-search" autocomplete="off" placeholder="Buscar por título ou autor" aria-label="Buscar livros" />
+          </div>
+          <div class="lib-pills" id="lib-book-themes"></div>
+          <div id="lib-last-opened"></div>
+          <div id="lib-book-grid" class="lib-grid"></div>
+          <button type="button" id="btn-add-book" class="btn-primary-full lib-add-btn">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" y1="3" x2="12" y2="15"></line></svg>
+            Adicionar PDF
+          </button>
+          <input type="file" id="lib-file-input" accept="application/pdf,.pdf" multiple hidden />
+          <p class="ins-card-sub tool-notes">Os PDFs ficam guardados neste aparelho, só para você. Em outro aparelho é preciso adicionar de novo.</p>
+        </div>
+
+        <!-- Aba Conhecimento -->
+        <div id="lib-panel-conhecimento" class="hidden">
+          <div class="prefix-input-box lib-search">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted)"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+            <input type="text" id="lib-note-search" autocomplete="off" placeholder="Buscar: duration, ROIC, IFRS 16…" aria-label="Buscar fichas" />
+          </div>
+          <div class="lib-pills" id="lib-note-themes"></div>
+          <div id="lib-daily-data"></div>
+          <div id="lib-note-list" class="card lib-note-list"></div>
+          <p class="ins-card-sub tool-notes">Conteúdo informativo, não é recomendação de investimento.</p>
+        </div>
+      </section>
+
+      <!-- LIVRO: DETALHE -->
+      <section id="view-book-detail" class="view-section insights-hub-view">
+        <div class="insights-top-header lib-detail-header">
+          <button type="button" id="btn-back-from-book" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <button type="button" id="btn-edit-book" class="btn-ghost-sm">Editar</button>
+        </div>
+        <div id="book-detail-body"></div>
+        <div class="lib-book-actions">
+          <button type="button" id="btn-read-book" class="lib-btn-outline">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path></svg>
+            Ler no app
+          </button>
+          <button type="button" id="btn-download-book" class="btn-primary-full">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+            Baixar PDF
+          </button>
+        </div>
+      </section>
+
+      <!-- FICHA TÉCNICA -->
+      <section id="view-knowledge-note" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-note" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Ficha técnica</h1>
+            <p class="insights-main-sub" id="note-theme-sub"></p>
+          </div>
+        </div>
+        <div id="knowledge-note-body"></div>
+      </section>
+
       <!-- SUB-VIEW: PREÇO ALVO (MELHORES EMPRESAS E SINAL DE COMPRA/VENDA) -->
       <section id="view-insights-targets" class="view-section insights-hub-view">
         <div class="insights-top-header">
@@ -1596,6 +1688,15 @@
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9.5"></circle><path d="M9.2 9.2a2.8 2.8 0 0 1 5.4 1c0 1.8-2.6 2.6-2.6 2.6"></path><line x1="12" y1="16.5" x2="12.01" y2="16.5"></line></svg>
             </span>
             <span class="menu-tool-label">Guia do Iniciante</span>
+            <span class="menu-tool-arrow">›</span>
+          </button>
+
+          <button type="button" class="menu-tool-row" data-menu-tool="livros">
+            <span class="menu-tool-icon menu-tool-icon-gold">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path></svg>
+            </span>
+            <span class="menu-tool-label">Livros e conhecimento</span>
+            <span class="menu-badge-novo">Novo</span>
             <span class="menu-tool-arrow">›</span>
           </button>
         </div>
@@ -2238,6 +2339,36 @@
         <h2 id="insights-modal-title">Relatório da Carteira</h2>
       </div>
       <div id="insights-modal-body" class="insights-modal-body"></div>
+    </div>
+  </div>
+
+  <!-- MODAL: DADOS DO LIVRO -->
+  <div id="book-edit-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="book-edit-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <button type="button" id="btn-close-book-modal" class="back-icon-btn" aria-label="Fechar">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+        </button>
+        <h2 id="book-edit-title">Dados do livro</h2>
+      </div>
+      <div class="form-group">
+        <label for="book-edit-name">Título</label>
+        <input type="text" id="book-edit-name" class="input-field" maxlength="160" />
+      </div>
+      <div class="form-group">
+        <label for="book-edit-author">Autor</label>
+        <input type="text" id="book-edit-author" class="input-field" maxlength="120" />
+      </div>
+      <div class="form-group">
+        <label for="book-edit-theme">Tema</label>
+        <select id="book-edit-theme" class="input-field"></select>
+      </div>
+      <div class="form-group">
+        <label for="book-edit-summary">Sobre o livro (opcional)</label>
+        <textarea id="book-edit-summary" class="input-field lib-textarea" maxlength="600" rows="3"></textarea>
+      </div>
+      <button type="button" id="btn-save-book" class="btn-primary-full">Salvar</button>
+      <button type="button" id="btn-delete-book" class="btn-danger-outline lib-delete-btn">Remover do aparelho</button>
     </div>
   </div>
 
