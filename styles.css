@@ -4230,3 +4230,160 @@ button.dark-info-badge {
   .tool-slide-text { max-width: 560px; }
   .tool-chart-wrap { height: 300px; }
 }
+
+/* =====================================================================
+   FASE 3: Radar de dividendos, Comparar empresas e Próximos balanços
+   ===================================================================== */
+#view-tool-radar .segmented-control,
+#view-tool-compare .segmented-control { margin-bottom: 14px; }
+.radar-scroll { overflow-x: auto; margin: 0 -4px; padding: 0 4px; }
+.radar-grid { min-width: 520px; }
+.radar-row {
+  display: grid;
+  grid-template-columns: 64px repeat(12, minmax(26px, 1fr)) 82px;
+  gap: 4px;
+  align-items: center;
+  margin-bottom: 4px;
+}
+.radar-head { margin-bottom: 6px; }
+.radar-cell-h {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-align: center;
+}
+.radar-ticker {
+  font-size: 12.5px;
+  color: #8c6d3f;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.radar-total {
+  font-size: 11.5px;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+}
+.radar-head .radar-total { color: var(--text-muted); font-size: 10.5px; }
+.radar-missing {
+  grid-column: 2 / -1;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.radar-cell {
+  height: 28px;
+  border-radius: 7px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text);
+  cursor: default;
+}
+.radar-cell.lv0, .radar-legend .lv0 { background: var(--surface-muted); }
+.radar-cell.lv1, .radar-legend .lv1 { background: rgba(196, 154, 69, 0.14); }
+.radar-cell.lv2, .radar-legend .lv2 { background: rgba(196, 154, 69, 0.28); }
+.radar-cell.lv3, .radar-legend .lv3 { background: rgba(196, 154, 69, 0.45); }
+.radar-cell.lv4, .radar-legend .lv4 { background: rgba(196, 154, 69, 0.66); color: #ffffff; }
+.radar-cell.lv5, .radar-legend .lv5 { background: var(--amber-line); color: #ffffff; }
+.radar-legend {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.radar-legend i { width: 14px; height: 14px; border-radius: 4px; display: inline-block; }
+.radar-legend span:first-child { margin-right: 2px; }
+.radar-legend span:last-child { margin-left: 2px; }
+.radar-summary-lead { font-size: 13px; margin: 0 0 8px; color: var(--text); }
+.radar-summary-lead b { font-weight: 400; color: #8c6d3f; }
+.radar-sum-row {
+  display: flex;
+  gap: 12px;
+  padding: 7px 0;
+  border-top: 1px solid var(--border);
+  font-size: 12.5px;
+}
+.radar-sum-month { width: 34px; flex-shrink: 0; color: var(--text); }
+.radar-sum-list { color: var(--text); }
+.radar-sum-row.empty .radar-sum-list,
+.radar-sum-row.empty .radar-sum-month { color: var(--text-muted); }
+
+/* Comparar */
+.cmp-source-seg {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+#cmp-sector-group { margin-bottom: 12px; }
+.cmp-table-scroll { overflow-x: auto; margin: 0 -4px; }
+.cmp-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  min-width: 420px;
+}
+.cmp-table th,
+.cmp-table td {
+  padding: 9px 8px;
+  border-top: 1px solid var(--border);
+  text-align: right;
+  font-weight: 400;
+  white-space: nowrap;
+}
+.cmp-table thead th {
+  border-top: none;
+  vertical-align: bottom;
+  color: var(--text);
+  cursor: pointer;
+}
+.cmp-table thead th small {
+  display: block;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  max-width: 110px;
+  margin-left: auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmp-table tbody th {
+  text-align: left;
+  color: var(--text-muted);
+  position: sticky;
+  left: 0;
+  background: var(--surface);
+  z-index: 1;
+}
+.cmp-table thead th:first-child { position: sticky; left: 0; background: var(--surface); z-index: 1; }
+.cmp-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.cmp-table td.cmp-best { background: var(--green-bg); }
+.cmp-table td.cmp-best > span:not(.var-down) { color: var(--green); }
+.cmp-period-pills { display: flex; gap: 6px; }
+.tool-legend b { font-weight: 400; margin-left: 2px; }
+
+/* Próximos balanços */
+#agenda-earnings-card { margin-top: 14px; }
+.earn-date {
+  width: 40px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  text-transform: lowercase;
+  line-height: 1.1;
+}
+.earn-date b { font-size: 17px; font-weight: 400; color: var(--text); }
+.earn-without { margin-top: 10px; }
+.earn-source { margin-top: 6px; font-size: 11px; }

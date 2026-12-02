@@ -2201,6 +2201,8 @@ function switchActiveView(viewId) {
     "insights-targets",
     "tool-simulator",
     "tool-renda-fixa",
+    "tool-radar",
+    "tool-compare",
     "menu",
     "account-settings",
     "favorites",
@@ -2223,14 +2225,14 @@ function switchActiveView(viewId) {
   if (viewId === "category-assets") navTarget = "carteira";
   if (viewId === "dividend-agenda") navTarget = ["menu", "insights"].includes(state.agendaReturnView) ? state.agendaReturnView : "home";
   if (viewId === "ranking-detail") navTarget = "rankings";
-  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa"].includes(viewId)) {
+  if (["insights", "insights-market", "insights-index-detail", "insights-indicator", "insights-targets", "tool-simulator", "tool-renda-fixa", "tool-radar", "tool-compare"].includes(viewId)) {
     navTarget = "insights";
   }
   if (viewId === "rankings" && state.rankingReturnView === "insights-market") navTarget = "insights";
   if (viewId === "asset-detail") {
     if (state.detailReturnView === "dividend-agenda") navTarget = "home";
     else if (state.detailReturnView === "ranking-detail") navTarget = "rankings";
-    else if (["insights", "insights-targets", "insights-market"].includes(state.detailReturnView)) navTarget = "insights";
+    else if (["insights", "insights-targets", "insights-market", "tool-compare"].includes(state.detailReturnView)) navTarget = "insights";
     else if (state.detailReturnView === "favorites" || state.detailReturnView === "recommended-portfolios") navTarget = "menu";
     else if (state.detailReturnView === "busca") navTarget = "busca";
     else navTarget = "carteira";
@@ -2278,6 +2280,7 @@ function openDividendAgendaView(category = "Ações", returnTo = "home") {
   renderDividendAgendaView();
   switchActiveView("dividend-agenda");
   ensureRealDividends();
+  renderAgendaEarnings();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -7595,11 +7598,20 @@ const INSIGHTS_TOOLS = [
   {
     key: "agenda",
     title: "Agenda da bolsa",
-    text: "Datas com e pagamentos de proventos das empresas e fundos, mês a mês.",
-    chips: ["Datas com", "Pagamentos", "Ações e FIIs"],
+    text: "Datas com e pagamentos de proventos mês a mês, e os próximos balanços das suas empresas.",
+    chips: ["Datas com", "Pagamentos", "Próximos balanços"],
     cta: "Ver a agenda",
     icon: TOOL_ICON('<rect x="3" y="4" width="18" height="18" rx="2"></rect><line x1="16" y1="2" x2="16" y2="6"></line><line x1="8" y1="2" x2="8" y2="6"></line><line x1="3" y1="10" x2="21" y2="10"></line>'),
     open: () => openDividendAgendaView("Ações", "insights")
+  },
+  {
+    key: "radar",
+    title: "Radar de dividendos",
+    text: "Os meses em que cada empresa da sua carteira costuma pagar proventos, olhando os últimos 5 anos.",
+    chips: ["Últimos 5 anos", "Mês a mês", "Sua carteira"],
+    cta: "Abrir o radar",
+    icon: TOOL_ICON('<circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="12" x2="18.4" y2="5.6"></line>'),
+    open: () => openRadarTool()
   },
   {
     key: "renda-fixa",
@@ -7631,6 +7643,15 @@ const INSIGHTS_TOOLS = [
       switchActiveView("calculators");
       window.scrollTo({ top: 0, behavior: "smooth" });
     }
+  },
+  {
+    key: "comparar",
+    title: "Comparar empresas",
+    text: "Coloque até 4 empresas lado a lado: dividendos, P/L, ROE, margem, crescimento e desempenho da ação.",
+    chips: ["Por carteira", "Por setor", "Pelo nome"],
+    cta: "Começar uma comparação",
+    icon: TOOL_ICON('<line x1="12" y1="3" x2="12" y2="21"></line><path d="M5 7h14"></path><path d="M5 7l-3 7a4 4 0 0 0 6 0z"></path><path d="M19 7l-3 7a4 4 0 0 0 6 0z"></path>'),
+    open: () => openCompareTool()
   }
 ];
 
@@ -8394,6 +8415,7 @@ function initInsightsToolsListeners() {
   // Calculadoras novas
   document.getElementById("btn-calc-mt")?.addEventListener("click", calculateMeta);
   document.getElementById("btn-calc-rd")?.addEventListener("click", calculateRendaDividendos);
+  initInsightsToolsPhase3();
   document.querySelectorAll("[data-rd-mode]").forEach((b) =>
     b.addEventListener("click", () => {
       state.rdCalcMode = b.getAttribute("data-rd-mode");
@@ -8403,6 +8425,582 @@ function initInsightsToolsListeners() {
       document.getElementById("rd-result-card").classList.add("hidden");
     })
   );
+}
+
+/* =====================================================================
+   FASE 3: Radar de dividendos, Comparar empresas e Próximos balanços
+   ===================================================================== */
+
+// Fundamentos completos (servidor de dados), em lotes de 10 e guardados por 6 horas
+const FUND_FULL_CACHE_KEY = "investe_fund_full_v1";
+const FUND_FULL_TTL_MS = 6 * 60 * 60 * 1000;
+const fundFull = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(FUND_FULL_CACHE_KEY) || "{}") || {};
+  } catch (e) {
+    return {};
+  }
+})();
+
+async function fetchFundamentalsBatch(tickers) {
+  const out = {};
+  const need = [];
+  tickers.forEach((t) => {
+    const c = fundFull[t];
+    if (c?.data && Date.now() - c.at < FUND_FULL_TTL_MS) out[t] = c.data;
+    else need.push(t);
+  });
+  if (!hasDataProxy() || !need.length) return out;
+  const pairs = need.map((t) => ({ t, s: yahooSymbolFor(t, getAssetInfo(t).type) })).filter((p) => p.s);
+  for (let i = 0; i < pairs.length; i += 10) {
+    const batch = pairs.slice(i, i + 10);
+    const j = await proxyFetch("/fundamentals", { symbols: batch.map((p) => p.s).join(",") }, 30000);
+    batch.forEach((p) => {
+      const f = j?.results?.[p.s];
+      if (f && f.price > 0) {
+        out[p.t] = f;
+        fundFull[p.t] = { at: Date.now(), data: f };
+      }
+    });
+  }
+  // Guarda só os 80 mais recentes
+  const keep = Object.entries(fundFull).sort((a, b) => b[1].at - a[1].at).slice(0, 80);
+  safeLocalSet(FUND_FULL_CACHE_KEY, JSON.stringify(Object.fromEntries(keep)));
+  return out;
+}
+
+// Campo de busca com chips, reaproveitado pelo Radar e pelo Comparar
+function createTickerPicker({ input, suggest, chips, max, filter, emptyText }) {
+  const picker = { list: [] };
+  const inputEl = document.getElementById(input);
+  const suggestEl = document.getElementById(suggest);
+  const chipsEl = document.getElementById(chips);
+  picker.render = () => {
+    chipsEl.innerHTML = picker.list.length
+      ? picker.list
+          .map((t) => `<span class="sim-chip">${escapeHtml(t)}<button type="button" data-pick-remove="${escapeHtml(t)}" aria-label="Remover ${escapeHtml(t)}">×</button></span>`)
+          .join("")
+      : `<span class="ins-card-sub">${typeof emptyText === "function" ? emptyText() : emptyText}</span>`;
+  };
+  picker.set = (list) => {
+    picker.list = [...new Set(list.map((t) => String(t).toUpperCase()))].slice(0, max);
+    picker.render();
+  };
+  picker.add = (t) => {
+    const tk = String(t || "").toUpperCase();
+    if (!tk || picker.list.includes(tk)) return;
+    if (picker.list.length >= max) {
+      showToast(`No máximo ${max} ativos.`);
+      return;
+    }
+    picker.list.push(tk);
+    picker.render();
+  };
+  const hide = () => suggestEl.classList.add("hidden");
+  inputEl?.addEventListener("input", () => {
+    const q = inputEl.value.trim();
+    if (q.length < 2) return hide();
+    const matches = searchAssets(q, { limit: 8 }).filter((m) => filter(m.type, m.ticker));
+    if (!matches.length) return hide();
+    suggestEl.innerHTML = matches
+      .map(
+        (m) => `<div class="suggestion-item" data-pick="${escapeHtml(m.ticker)}"><span>${escapeHtml(m.ticker)} • ${escapeHtml(m.name || "")}</span><span class="muted-sub">${escapeHtml(m.type || "")}</span></div>`
+      )
+      .join("");
+    suggestEl.classList.remove("hidden");
+  });
+  inputEl?.addEventListener("blur", () => setTimeout(hide, 150));
+  inputEl?.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    e.preventDefault();
+    const first = suggestEl.classList.contains("hidden") ? null : suggestEl.querySelector("[data-pick]");
+    const t = first ? first.getAttribute("data-pick") : inputEl.value.trim().toUpperCase();
+    if (/^[A-Z0-9.\-]{2,12}$/i.test(t)) {
+      picker.add(t);
+      inputEl.value = "";
+      hide();
+    }
+  });
+  suggestEl?.addEventListener("mousedown", (e) => {
+    const item = e.target.closest("[data-pick]");
+    if (!item) return;
+    e.preventDefault();
+    picker.add(item.getAttribute("data-pick"));
+    inputEl.value = "";
+    hide();
+  });
+  chipsEl?.addEventListener("click", (e) => {
+    const rm = e.target.closest("[data-pick-remove]");
+    if (!rm) return;
+    picker.list = picker.list.filter((t) => t !== rm.getAttribute("data-pick-remove"));
+    picker.render();
+  });
+  return picker;
+}
+
+function portfolioTickersOf(types) {
+  try {
+    return getConsolidatedPositions()
+      .filter((p) => types.includes(p.type) && !isTesouroTicker(p.ticker))
+      .sort((a, b) => (b.totalCost || 0) - (a.totalCost || 0))
+      .map((p) => p.ticker);
+  } catch (e) {
+    return [];
+  }
+}
+
+/* ---------- Radar de dividendos ---------- */
+const RADAR_TYPES = ["Ações", "FIIs", "ETFs", "BDRs", "Stocks / Internacional"];
+const MONTHS_SHORT = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+let radarPicker = null;
+let radarSource = "carteira";
+
+function openRadarTool(returnTo = "insights") {
+  state.toolReturnView = returnTo;
+  radarSource = "carteira";
+  document.querySelectorAll("[data-radar-source]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-radar-source") === "carteira"));
+  radarPicker.set(portfolioTickersOf(RADAR_TYPES));
+  document.getElementById("radar-result").classList.add("hidden");
+  switchActiveView("tool-radar");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+  if (radarPicker.list.length) runRadar();
+}
+
+function loadDividendEvents(ticker) {
+  return toolCached(`div5:${ticker}`, async () => {
+    const info = simYahooSymbol(ticker);
+    if (!info) return null;
+    const r = await fetchYahooChart(info.symbol, "range=5y&interval=1mo&events=div", 15000);
+    if (!r) return null;
+    return Object.values(r.events?.dividends || {})
+      .map((d) => ({ t: d.date * 1000, v: Number(d.amount) || 0 }))
+      .sort((a, b) => a.t - b.t);
+  });
+}
+
+async function runRadar() {
+  const tickers = radarPicker.list.slice();
+  if (!tickers.length) {
+    showToast("Escolha pelo menos um ativo.");
+    return;
+  }
+  const btn = document.getElementById("btn-run-radar");
+  btn.disabled = true;
+  btn.textContent = "Buscando proventos…";
+  try {
+    const since = Date.now() - 5 * 365.25 * 86400000;
+    const results = await Promise.all(
+      tickers.map(async (t) => {
+        const events = await loadDividendEvents(t).catch(() => null);
+        if (!events) return { ticker: t, error: true };
+        const byMonth = Array.from({ length: 12 }, () => new Map()); // mês -> ano -> valor
+        let last12 = 0;
+        events
+          .filter((e) => e.t >= since)
+          .forEach((e) => {
+            const d = new Date(e.t);
+            const m = d.getUTCMonth();
+            const y = d.getUTCFullYear();
+            byMonth[m].set(y, (byMonth[m].get(y) || 0) + e.v);
+            if (e.t >= Date.now() - 365 * 86400000) last12 += e.v;
+          });
+        return { ticker: t, byMonth, last12, count: events.filter((e) => e.t >= since).length };
+      })
+    );
+    renderRadarResult(results);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Abrir o radar";
+  }
+}
+
+function renderRadarResult(results) {
+  const ok = results.filter((r) => !r.error);
+  const curr = (t) => (isUsdType(getAssetInfo(t).type) ? "US$" : "R$");
+  const head = `<div class="radar-row radar-head"><span class="radar-ticker"></span>${MONTHS_SHORT.map((m) => `<span class="radar-cell-h">${m}</span>`).join("")}<span class="radar-total">12 meses</span></div>`;
+  const rows = results
+    .map((r) => {
+      if (r.error)
+        return `<div class="radar-row"><span class="radar-ticker">${escapeHtml(r.ticker)}</span><span class="radar-missing">Sem histórico de proventos disponível</span></div>`;
+      const cells = r.byMonth
+        .map((years, m) => {
+          const n = Math.min(5, years.size);
+          const detail = [...years.entries()]
+            .sort((a, b) => a[0] - b[0])
+            .map(([y, v]) => `${y}: ${curr(r.ticker)} ${mktNum(v, v < 0.1 ? 4 : 2)}`)
+            .join(" · ");
+          return `<span class="radar-cell lv${n}" title="${MONTHS_SHORT[m]} — ${n ? `pagou em ${n} de 5 anos (${detail})` : "nenhum provento"}">${n || ""}</span>`;
+        })
+        .join("");
+      return `<div class="radar-row"><span class="radar-ticker">${escapeHtml(r.ticker)}</span>${cells}<span class="radar-total">${r.last12 > 0 ? `${curr(r.ticker)} ${mktNum(r.last12, 2)}` : "—"}</span></div>`;
+    })
+    .join("");
+  document.getElementById("radar-grid").innerHTML = head + rows;
+
+  // Resumo: meses em que algum ativo costuma pagar (3+ anos em 5)
+  const summary = MONTHS_SHORT.map((m, i) => {
+    const payers = ok.filter((r) => r.byMonth[i].size >= 3).map((r) => r.ticker);
+    return { m, payers };
+  });
+  const monthsWith = summary.filter((s) => s.payers.length).length;
+  document.getElementById("radar-summary").innerHTML =
+    `<p class="radar-summary-lead">${monthsWith ? `Proventos prováveis em <b>${monthsWith} de 12 meses</b>.` : "Nenhum mês com pagamento frequente."}</p>` +
+    summary
+      .map(
+        (s) => `
+      <div class="radar-sum-row ${s.payers.length ? "" : "empty"}">
+        <span class="radar-sum-month">${s.m}</span>
+        <span class="radar-sum-list">${s.payers.length ? s.payers.map(escapeHtml).join(", ") : "sem pagamento frequente"}</span>
+      </div>`
+      )
+      .join("");
+  document.getElementById("radar-notes").textContent =
+    "Meses pela data com (data ex) informada pelo Yahoo Finance, nos últimos 5 anos; o pagamento costuma cair semanas depois. Os valores são por ação ou cota. Proventos passados não garantem pagamentos futuros.";
+  document.getElementById("radar-result").classList.remove("hidden");
+}
+
+/* ---------- Comparar empresas ---------- */
+const CMP_TYPES = ["Ações", "BDRs", "Stocks / Internacional", "FIIs"];
+const CMP_COLORS = ["#181a20", "#c49a45", "#16a34a", "#6b7280"];
+let cmpPicker = null;
+let cmpSource = "carteira";
+let cmpLast = null;
+
+function cmpSectorCompanies() {
+  const list = [];
+  ASSET_CATALOG.filter((a) => a.type === "Ações").forEach((a) => list.push({ ticker: a.ticker, sector: a.sector, cap: (a.marketCapB || 0) * 1e9 }));
+  (RANKING_EXTRA_UNIVERSE["Ações"] || []).forEach((t) => {
+    if (list.some((x) => x.ticker === t)) return;
+    const f = rankingData.byTicker[t]?.data;
+    if (f) list.push({ ticker: t, sector: YAHOO_SECTOR_PT[f.sector] || f.sector, cap: f.marketCap || 0 });
+  });
+  return list.filter((x) => x.sector && x.sector !== "—");
+}
+
+function fillCmpSectors() {
+  const sel = document.getElementById("cmp-sector");
+  if (!sel) return;
+  const current = sel.value;
+  const sectors = [...new Set(cmpSectorCompanies().map((x) => x.sector))].sort((a, b) => a.localeCompare(b, "pt-BR"));
+  sel.innerHTML = sectors.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+  if (current && sectors.includes(current)) sel.value = current;
+}
+
+function applyCmpSector() {
+  const sector = document.getElementById("cmp-sector").value;
+  // Uma classe por empresa (ITUB3 e ITUB4 são a mesma empresa)
+  const seen = new Set();
+  const top = cmpSectorCompanies()
+    .filter((x) => x.sector === sector)
+    .sort((a, b) => b.cap - a.cap)
+    .filter((x) => {
+      const root = x.ticker.slice(0, 4);
+      if (seen.has(root)) return false;
+      seen.add(root);
+      return true;
+    })
+    .map((x) => x.ticker);
+  cmpPicker.set(top.slice(0, 4));
+}
+
+function setCmpSource(src) {
+  cmpSource = src;
+  document.querySelectorAll("[data-cmp-source]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-cmp-source") === src));
+  document.getElementById("cmp-sector-group").classList.toggle("hidden", src !== "setor");
+  if (src === "carteira") cmpPicker.set(portfolioTickersOf(CMP_TYPES).slice(0, 4));
+  else if (src === "setor") {
+    fillCmpSectors();
+    applyCmpSector();
+    // Setores das empresas extras chegam com os dados dos rankings
+    ensureRankingData("acoes")?.then?.(() => {
+      if (cmpSource !== "setor") return;
+      fillCmpSectors();
+    });
+  } else {
+    cmpPicker.set([]);
+    document.getElementById("cmp-ticker-input")?.focus();
+  }
+}
+
+function openCompareTool(returnTo = "insights") {
+  state.toolReturnView = returnTo;
+  setCmpSource("carteira");
+  document.getElementById("cmp-result").classList.add("hidden");
+  switchActiveView("tool-compare");
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+async function runCompare() {
+  const tickers = cmpPicker.list.slice();
+  if (tickers.length < 2) {
+    showToast("Escolha pelo menos 2 empresas para comparar.");
+    return;
+  }
+  const btn = document.getElementById("btn-run-compare");
+  btn.disabled = true;
+  btn.textContent = "Buscando indicadores…";
+  try {
+    const fund = await fetchFundamentalsBatch(tickers).catch(() => ({}));
+    const rows = tickers.map((t) => {
+      const info = getAssetInfo(t);
+      const f = fund[t];
+      const num = (v) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      // Units (…11) vêm com P/L e P/VP errados do Yahoo: recalcula pela empresa inteira, como nos rankings
+      const isUnit = /11$/.test(t) && info.type === "Ações" && f?.marketCap > 0 && f?.netProfit > 0;
+      let pl = f ? (f.pl >= 1 ? f.pl : f.marketCap > 0 && f.netProfit > 0 ? f.marketCap / f.netProfit : null) : num(info.pl);
+      let pvp = f ? f.pvp : num(info.pvp);
+      if (isUnit) {
+        pl = f.marketCap / f.netProfit;
+        if (f.roe > 0) pvp = f.marketCap / (f.netProfit / (f.roe / 100));
+      }
+      return {
+        ticker: t,
+        type: info.type,
+        name: f?.name || info.name || t,
+        live: Boolean(f),
+        price: f?.price || getCurrentQuote(t).price || info.price,
+        ret1a: f?.returns?.["1A"] ?? null,
+        dy: f ? f.dy : num(info.dy),
+        pl,
+        pvp,
+        roe: f ? f.roe : num(info.roe),
+        margin: f ? f.netMargin : num(info.netMargin),
+        cap: f ? f.marketCap : info.marketCapB ? info.marketCapB * 1e9 : null,
+        growth: f ? f.profitGrowth : num(info.profitGrowth5y),
+        growthYears: f?.growthYears || null,
+        never: f ? f.neverLostMoney : null,
+        earnings: f?.earningsDate || null,
+        earningsEst: f?.earningsEstimated || false
+      };
+    });
+    cmpLast = rows;
+    renderCompareTable(rows);
+    renderCompareChart(state.cmpPeriod || "1A");
+    document.getElementById("cmp-notes").textContent =
+      (rows.some((r) => !r.live) ? "Empresas sem dados do servidor usam valores de referência do app. " : "") +
+      "Indicadores dos últimos 12 meses (Yahoo Finance). P/L e P/VP: quanto menor, mais barato; DY, ROE e margem: quanto maior, melhor. Compare empresas do mesmo setor: bancos, por exemplo, têm margens e P/VP diferentes de varejo.";
+    document.getElementById("cmp-result").classList.remove("hidden");
+    document.getElementById("cmp-result").scrollIntoView({ behavior: "smooth", block: "start" });
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Comparar";
+  }
+}
+
+function renderCompareTable(rows) {
+  const fmtP = (v) => (v === null || v === undefined || !Number.isFinite(v) ? "—" : `${mktNum(v, 2)}%`);
+  const fmtX = (v) => (v === null || v === undefined || !Number.isFinite(v) || v <= 0 ? "—" : mktNum(v, 2));
+  const money = (r, v) => (v > 0 ? `${isUsdType(r.type) ? "US$" : "R$"} ${mktNum(v, 2)}` : "—");
+  const cap = (r, v) => (v > 0 ? mktFmtMoney(v).replace("R$", isUsdType(r.type) ? "US$" : "R$") : "—");
+  // best: "max" ou "min" (só positivos); null = sem destaque
+  const lines = [
+    { label: "Preço", get: (r) => r.price, fmt: money },
+    { label: "Dividend yield 12m", get: (r) => r.dy, fmt: (r, v) => fmtP(v), best: "max" },
+    { label: "P/L", get: (r) => r.pl, fmt: (r, v) => fmtX(v), best: "min" },
+    { label: "P/VP", get: (r) => r.pvp, fmt: (r, v) => fmtX(v), best: "min" },
+    { label: "ROE", get: (r) => r.roe, fmt: (r, v) => fmtP(v), best: "max" },
+    // Holdings (ex.: ITSA4) têm receita pequena e margem acima de 100%: não entra no destaque
+    { label: "Margem líquida", get: (r) => r.margin, fmt: (r, v) => fmtP(v), best: "max", bestLimit: 100 },
+    { label: "Crescimento do lucro", get: (r) => r.growth, fmt: (r, v) => (v === null || v === undefined ? "—" : `${fmtP(v)} a.a.`), best: "max", signed: true },
+    { label: "Valor de mercado", get: (r) => r.cap, fmt: cap, best: null },
+    { label: "Lucro em todos os anos", get: (r) => r.never, fmt: (r, v) => (v === true ? "Sim" : v === false ? "Não" : "—"), best: null },
+    {
+      label: "Próximo balanço",
+      get: (r) => r.earnings,
+      fmt: (r, v) => (v ? `${new Date(`${v}T12:00:00Z`).toLocaleDateString("pt-BR", { timeZone: "UTC" })}${r.earningsEst ? " (prev.)" : ""}` : "—"),
+      best: null
+    }
+  ];
+  const headCells = rows
+    .map((r, i) => `<th><span class="cmp-dot" style="background:${CMP_COLORS[i]}"></span>${escapeHtml(r.ticker)}<small>${escapeHtml(r.name)}</small></th>`)
+    .join("");
+  const body = lines
+    .map((ln) => {
+      const vals = rows.map((r) => ln.get(r));
+      let bestIdx = -1;
+      if (ln.best) {
+        const valid = vals.map((v, i) => ({ v, i })).filter((x) => typeof x.v === "number" && Number.isFinite(x.v) && (ln.best === "max" || x.v > 0) && (!ln.bestLimit || x.v <= ln.bestLimit));
+        if (valid.length >= 2) bestIdx = valid.reduce((a, b) => (ln.best === "max" ? (b.v > a.v ? b : a) : b.v < a.v ? b : a)).i;
+      }
+      const cells = rows
+        .map((r, i) => {
+          const v = vals[i];
+          const signClass = ln.signed && typeof v === "number" ? (v >= 0 ? "var-up" : "var-down") : "";
+          return `<td class="${i === bestIdx ? "cmp-best" : ""}"><span class="${signClass}">${ln.fmt(r, v)}</span></td>`;
+        })
+        .join("");
+      return `<tr><th scope="row">${ln.label}</th>${cells}</tr>`;
+    })
+    .join("");
+  document.getElementById("cmp-table").innerHTML = `<thead><tr><th></th>${headCells}</tr></thead><tbody>${body}</tbody>`;
+}
+
+async function renderCompareChart(period) {
+  state.cmpPeriod = period;
+  document.querySelectorAll("[data-cmp-period]").forEach((b) => b.classList.toggle("active", b.getAttribute("data-cmp-period") === period));
+  const rows = cmpLast || [];
+  const query = period === "5A" ? "range=5y&interval=1wk" : "range=1y&interval=1d";
+  const series = await Promise.all(
+    rows.map(async (r) => {
+      const info = simYahooSymbol(r.ticker);
+      if (!info) return null;
+      const res = await fetchYahooChart(info.symbol, query, 12000).catch(() => null);
+      const pts = yahooPoints(res);
+      return pts.length > 1 ? pts : null;
+    })
+  );
+  if (state.cmpPeriod !== period) return;
+  // Datas em comum (por dia) e base 100 no primeiro dia
+  const dayKey = (ms) => new Date(ms).toISOString().slice(0, 10);
+  const valid = series.map((s, i) => ({ s, i })).filter((x) => x.s);
+  if (!valid.length) return;
+  const allDays = [...new Set(valid.flatMap((x) => x.s.map(([t]) => dayKey(t))))].sort();
+  const datasets = valid.map(({ s, i }) => {
+    const map = new Map(s.map(([t, v]) => [dayKey(t), v]));
+    let last = null;
+    const filled = allDays.map((d) => (map.has(d) ? (last = map.get(d)) : last));
+    const base = filled.find((v) => v);
+    return {
+      label: rows[i].ticker,
+      data: filled.map((v) => (v && base ? (v / base) * 100 : null)),
+      borderColor: CMP_COLORS[i],
+      borderWidth: i === 0 ? 2.2 : 1.7,
+      pointRadius: 0,
+      pointHoverRadius: 3,
+      tension: 0.15,
+      spanGaps: true
+    };
+  });
+  const canvas = document.getElementById("cmp-chart");
+  if (!canvas || typeof Chart === "undefined") return;
+  Chart.getChart(canvas)?.destroy();
+  state.charts.cmpTool = new Chart(canvas.getContext("2d"), {
+    type: "line",
+    data: { labels: allDays.map((d) => new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", period === "5A" ? { month: "short", year: "2-digit", timeZone: "UTC" } : { day: "2-digit", month: "2-digit", timeZone: "UTC" })), datasets },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: "index", intersect: false },
+      plugins: {
+        legend: { display: false },
+        tooltip: { callbacks: { label: (item) => `${item.dataset.label}: ${item.raw >= 100 ? "+" : ""}${mktNum(item.raw - 100, 2)}%` } }
+      },
+      scales: {
+        x: { grid: { display: false }, ticks: { maxTicksLimit: 6, maxRotation: 0, color: "#6b7280", font: { size: 10 } } },
+        y: { position: "right", grid: { color: "rgba(229, 231, 235, 0.7)" }, ticks: { maxTicksLimit: 5, color: "#6b7280", font: { size: 10 }, callback: (v) => `${v >= 100 ? "+" : ""}${mktNum(v - 100, 0)}%` } }
+      }
+    }
+  });
+  document.getElementById("cmp-chart-legend").innerHTML = valid
+    .map(({ i }) => {
+      const d = datasets.find((x) => x.label === rows[i].ticker).data;
+      const lastV = [...d].reverse().find((v) => v !== null);
+      const pct = lastV - 100;
+      return `<span><i style="background:${CMP_COLORS[i]}"></i>${escapeHtml(rows[i].ticker)} <b class="${pct >= 0 ? "var-up" : "var-down"}">${pct >= 0 ? "+" : ""}${mktNum(pct, 2)}%</b></span>`;
+    })
+    .join("");
+}
+
+/* ---------- Próximos balanços (Agenda) ---------- */
+let earningsRenderToken = 0;
+async function renderAgendaEarnings() {
+  const box = document.getElementById("agenda-earnings-list");
+  if (!box) return;
+  const token = ++earningsRenderToken;
+  const types = ["Ações", "BDRs", "Stocks / Internacional"];
+  let tickers = portfolioTickersOf(types);
+  (state.favorites || []).forEach((t) => {
+    const tk = String(t).toUpperCase();
+    if (types.includes(getAssetInfo(tk).type) && !tickers.includes(tk)) tickers.push(tk);
+  });
+  tickers = tickers.slice(0, 20);
+  if (!tickers.length) {
+    box.innerHTML = `<p class="ins-card-sub">Adicione ações à carteira ou aos favoritos para ver as datas de balanço.</p>`;
+    return;
+  }
+  if (!hasDataProxy()) {
+    box.innerHTML = `<p class="ins-card-sub">As datas de balanço precisam do servidor de dados.</p>`;
+    return;
+  }
+  box.innerHTML = `<p class="ins-card-sub">Buscando datas…</p>`;
+  const fund = await fetchFundamentalsBatch(tickers).catch(() => ({}));
+  if (token !== earningsRenderToken) return;
+  const today = localISODate();
+  const withDate = [];
+  const without = [];
+  tickers.forEach((t) => {
+    const d = fund[t]?.earningsDate;
+    if (d && d >= today) withDate.push({ t, d, est: fund[t].earningsEstimated, name: fund[t].name || getAssetInfo(t).name });
+    else without.push(t);
+  });
+  withDate.sort((a, b) => a.d.localeCompare(b.d));
+  box.innerHTML =
+    withDate
+      .map((e) => {
+        const dt = new Date(`${e.d}T12:00:00Z`);
+        const days = Math.round((Date.parse(`${e.d}T12:00:00Z`) - Date.parse(`${today}T12:00:00Z`)) / 86400000);
+        return `
+        <button type="button" class="mkt-mover-row" data-earn-ticker="${escapeHtml(e.t)}">
+          <span class="earn-date"><b>${dt.toLocaleDateString("pt-BR", { day: "2-digit", timeZone: "UTC" })}</b>${dt.toLocaleDateString("pt-BR", { month: "short", timeZone: "UTC" }).replace(".", "")}</span>
+          <span class="mkt-mover-text">
+            <span class="mkt-mover-ticker">${escapeHtml(e.t)}</span>
+            <span class="mkt-mover-name">${escapeHtml(e.name || "")}</span>
+          </span>
+          <span class="mkt-mover-value ins-card-sub">${days === 0 ? "hoje" : days === 1 ? "amanhã" : `em ${days} dias`}${e.est ? " · previsão" : ""}</span>
+        </button>`;
+      })
+      .join("") +
+    (without.length
+      ? `<p class="ins-card-sub earn-without">Sem data divulgada ainda: ${without.map(escapeHtml).join(", ")}.</p>`
+      : "") +
+    `<p class="ins-card-sub earn-source">Fonte: Yahoo Finance. "Previsão" = data estimada, ainda não confirmada pela empresa.</p>`;
+}
+
+function initInsightsToolsPhase3() {
+  radarPicker = createTickerPicker({
+    input: "radar-ticker-input",
+    suggest: "radar-suggestions",
+    chips: "radar-chips",
+    max: 15,
+    filter: (type, t) => RADAR_TYPES.includes(type) && !isTesouroTicker(t),
+    emptyText: () => (radarSource === "carteira" ? "Sua carteira não tem ações ou FIIs. Escolha os ativos." : "Nenhum ativo escolhido.")
+  });
+  cmpPicker = createTickerPicker({
+    input: "cmp-ticker-input",
+    suggest: "cmp-suggestions",
+    chips: "cmp-chips",
+    max: 4,
+    filter: (type) => CMP_TYPES.includes(type),
+    emptyText: "Escolha de 2 a 4 empresas."
+  });
+  document.querySelectorAll("[data-radar-source]").forEach((b) =>
+    b.addEventListener("click", () => {
+      radarSource = b.getAttribute("data-radar-source");
+      document.querySelectorAll("[data-radar-source]").forEach((x) => x.classList.toggle("active", x === b));
+      radarPicker.set(radarSource === "carteira" ? portfolioTickersOf(RADAR_TYPES) : []);
+    })
+  );
+  document.getElementById("btn-run-radar")?.addEventListener("click", runRadar);
+  document.querySelectorAll("[data-cmp-source]").forEach((b) => b.addEventListener("click", () => setCmpSource(b.getAttribute("data-cmp-source"))));
+  document.getElementById("cmp-sector")?.addEventListener("change", applyCmpSector);
+  document.getElementById("btn-run-compare")?.addEventListener("click", runCompare);
+  document.querySelectorAll("[data-cmp-period]").forEach((b) => b.addEventListener("click", () => renderCompareChart(b.getAttribute("data-cmp-period"))));
+  document.getElementById("cmp-table")?.addEventListener("click", (e) => {
+    const th = e.target.closest("thead th");
+    const idx = th ? [...th.parentElement.children].indexOf(th) - 1 : -1;
+    if (idx >= 0 && cmpLast?.[idx]) openAssetDetailView(cmpLast[idx].ticker, "tool-compare");
+  });
+  const back = () => {
+    const v = state.toolReturnView || "insights";
+    if (v === "insights") renderInsightsHub();
+    switchActiveView(v);
+  };
+  document.getElementById("btn-back-from-radar")?.addEventListener("click", back);
+  document.getElementById("btn-back-from-compare")?.addEventListener("click", back);
+  document.getElementById("agenda-earnings-list")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-earn-ticker]");
+    if (row) openAssetDetailView(row.getAttribute("data-earn-ticker"), "dividend-agenda");
+  });
 }
 
 function syncInsightsTogglesUI() {

@@ -286,6 +286,20 @@
         </div>
 
         <div class="card agenda-list-card" id="agenda-events-list"></div>
+
+        <!-- Próximos balanços das empresas da carteira e favoritas -->
+        <div class="ins-card mkt-gold-card" id="agenda-earnings-card">
+          <div class="mkt-card-head">
+            <span class="mkt-square-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="8" y1="13" x2="16" y2="13"></line><line x1="8" y1="17" x2="13" y2="17"></line></svg>
+            </span>
+            <div>
+              <div class="ins-card-title">Próximos balanços</div>
+              <div class="ins-card-sub">Divulgação de resultados das empresas da sua carteira e favoritas</div>
+            </div>
+          </div>
+          <div id="agenda-earnings-list"></div>
+        </div>
       </section>
 
       <!-- VIEW: CARTEIRA -->
@@ -1206,6 +1220,111 @@
             <div id="rf-result-list" class="tool-compare-list"></div>
           </div>
           <p id="rf-notes" class="ins-card-sub tool-notes"></p>
+        </div>
+      </section>
+
+      <!-- FERRAMENTA: RADAR DE DIVIDENDOS -->
+      <section id="view-tool-radar" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-radar" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Radar de dividendos</h1>
+            <p class="insights-main-sub">Em que meses cada empresa costuma pagar, nos últimos 5 anos</p>
+          </div>
+        </div>
+
+        <div class="ins-card mkt-gold-card">
+          <div class="segmented-control" id="radar-source-seg">
+            <button type="button" class="seg-btn active" data-radar-source="carteira">Minha carteira</button>
+            <button type="button" class="seg-btn" data-radar-source="escolher">Escolher ativos</button>
+          </div>
+          <div class="form-group">
+            <label for="radar-ticker-input">Ativos (até 15)</label>
+            <div class="autocomplete-wrap">
+              <div class="prefix-input-box">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted)"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <input type="text" id="radar-ticker-input" autocomplete="off" placeholder="Adicionar ação ou FII (ex.: TAEE11)" />
+              </div>
+              <div id="radar-suggestions" class="suggestions-dropdown hidden"></div>
+            </div>
+            <div id="radar-chips" class="sim-chips"></div>
+          </div>
+          <button type="button" id="btn-run-radar" class="btn-primary-full" style="margin-top: 14px;">Abrir o radar</button>
+        </div>
+
+        <div id="radar-result" class="hidden">
+          <div class="ins-card">
+            <div class="ins-card-title">Meses de pagamento</div>
+            <div class="ins-card-sub" style="margin-bottom: 12px;">Cada quadrado mostra em quantos dos últimos 5 anos houve provento naquele mês</div>
+            <div class="radar-scroll"><div id="radar-grid" class="radar-grid"></div></div>
+            <div class="radar-legend">
+              <span>Nenhum</span><i class="lv0"></i><i class="lv1"></i><i class="lv2"></i><i class="lv3"></i><i class="lv4"></i><i class="lv5"></i><span>5 de 5 anos</span>
+            </div>
+          </div>
+          <div class="ins-card">
+            <div class="ins-card-title">Resumo do ano</div>
+            <div class="ins-card-sub" style="margin-bottom: 10px;">Meses em que pelo menos um ativo costuma pagar (3 ou mais anos em 5)</div>
+            <div id="radar-summary" class="radar-summary"></div>
+          </div>
+          <p id="radar-notes" class="ins-card-sub tool-notes"></p>
+        </div>
+      </section>
+
+      <!-- FERRAMENTA: COMPARAR EMPRESAS -->
+      <section id="view-tool-compare" class="view-section insights-hub-view">
+        <div class="insights-top-header">
+          <button type="button" id="btn-back-from-compare" class="back-icon-btn" aria-label="Voltar">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="19" y1="12" x2="5" y2="12"></line><polyline points="12 19 5 12 12 5"></polyline></svg>
+          </button>
+          <div>
+            <h1 class="insights-main-title">Comparar empresas</h1>
+            <p class="insights-main-sub">Indicadores lado a lado, com o melhor de cada linha em destaque</p>
+          </div>
+        </div>
+
+        <div class="ins-card mkt-gold-card">
+          <div class="cmp-source-seg" id="cmp-source-seg" role="tablist">
+            <button type="button" class="tab-pill active" data-cmp-source="carteira">Por carteira</button>
+            <button type="button" class="tab-pill" data-cmp-source="setor">Por setor</button>
+            <button type="button" class="tab-pill" data-cmp-source="nome">Pelo nome</button>
+          </div>
+          <div class="form-group hidden" id="cmp-sector-group">
+            <label for="cmp-sector">Setor</label>
+            <select id="cmp-sector" class="input-field calc-select-period"></select>
+          </div>
+          <div class="form-group">
+            <label for="cmp-ticker-input">Empresas (até 4)</label>
+            <div class="autocomplete-wrap">
+              <div class="prefix-input-box">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" style="color: var(--text-muted)"><circle cx="11" cy="11" r="7"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+                <input type="text" id="cmp-ticker-input" autocomplete="off" placeholder="Adicionar empresa (ex.: BBAS3)" />
+              </div>
+              <div id="cmp-suggestions" class="suggestions-dropdown hidden"></div>
+            </div>
+            <div id="cmp-chips" class="sim-chips"></div>
+          </div>
+          <button type="button" id="btn-run-compare" class="btn-primary-full" style="margin-top: 14px;">Comparar</button>
+        </div>
+
+        <div id="cmp-result" class="hidden">
+          <div class="ins-card">
+            <div class="ins-card-title" style="margin-bottom: 10px;">Indicadores</div>
+            <div class="cmp-table-scroll"><table id="cmp-table" class="cmp-table"></table></div>
+          </div>
+          <div class="ins-card">
+            <div class="ins-row-between" style="margin-bottom: 10px;">
+              <div class="ins-card-title">Desempenho da ação</div>
+              <div class="cmp-period-pills">
+                <button type="button" class="tab-pill active" data-cmp-period="1A">1A</button>
+                <button type="button" class="tab-pill" data-cmp-period="5A">5A</button>
+              </div>
+            </div>
+            <div class="tool-chart-wrap"><canvas id="cmp-chart"></canvas></div>
+            <div id="cmp-chart-legend" class="tool-legend"></div>
+          </div>
+          <p id="cmp-notes" class="ins-card-sub tool-notes"></p>
         </div>
       </section>
 
