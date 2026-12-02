@@ -2095,9 +2095,21 @@ body.menu-surface-white {
     background: var(--surface);
     border-right: 1px solid var(--border);
     padding: 22px 16px;
-    position: sticky;
+    /* Fixa de verdade: o "sticky" não funcionava porque html/body têm overflow-x: hidden,
+       e a barra subia junto com a página, deixando um buraco cinza embaixo */
+    position: fixed;
     top: 0;
+    left: 0;
+    bottom: 0;
     height: 100vh;
+    height: 100dvh;
+    overflow-y: auto;
+    z-index: 50;
+  }
+
+  /* Espaço da barra fixa à esquerda; o conteúdo continua centralizado no resto da tela */
+  .app-shell {
+    padding-left: 230px;
   }
 
   .sidebar-brand {
