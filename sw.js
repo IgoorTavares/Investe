@@ -1,5 +1,5 @@
 // Troque a versão a cada publicação para os aparelhos baixarem os arquivos novos
-const CACHE_NAME = 'investe-v31-tesouro-mercado';
+const CACHE_NAME = 'investe-v32-tesouro-mercado';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './firebase-config.js', './manifest.json', './favicon.ico', './icons/favicon-16x16.png', './icons/favicon-32x32.png', './icons/apple-touch-icon.png', './icons/icon-192x192.png', './icons/icon-512x512.png'];
 
 // Bibliotecas externas que o app precisa para abrir (Firebase SDK, Chart.js, fonte Inter).
@@ -54,9 +54,13 @@ self.addEventListener('fetch', (e) => {
     return;
   }
 
-  // Arquivos do app: rede primeiro (sempre a versão mais nova) e cache quando offline
+  // Arquivos do app: rede primeiro (sempre a versão mais nova) e cache quando offline.
+  // cache 'no-cache' faz o navegador confirmar com o servidor em vez de reaproveitar uma cópia
+  // antiga do cache HTTP (a hospedagem pode mandar guardar por alguns minutos).
+  // (a página em si segue como antes: refazer a navegação poderia quebrar redirecionamentos)
+  const fresh = req.mode === 'navigate' ? fetch(req) : fetch(new Request(req, { cache: 'no-cache' }));
   e.respondWith(
-    fetch(req)
+    fresh
       .then((res) => {
         if (res && res.ok) {
           const copy = res.clone();

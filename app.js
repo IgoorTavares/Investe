@@ -1528,7 +1528,8 @@ async function fetchCryptoQuotes(tickers) {
 /* TESOURO DIRETO — PREÇOS E TAXAS OFICIAIS (Tesouro Transparente, via servidor de dados)
    Antes: só 2 títulos com preço fixo (o "IPCA+2037" nem existe na lista oficial).
    Agora: todos os títulos do dia, com taxa e PU de compra/resgate. O valor da posição usa o PU de
-   resgate (o que você recebe se vender hoje); o preço de compra sugerido usa o PU de compra da data. */
+   compra, que acompanha a marcação a mercado (ANBIMA) — o mesmo critério das corretoras. O PU de
+   resgate fica abaixo disso pelo spread do Tesouro e subestimava a carteira. */
 const TESOURO_CACHE_KEY = "investe_tesouro_cache_v1";
 const TESOURO_TTL_MS = 3 * 60 * 60 * 1000;
 const tesouroState = { dataBase: null, at: 0, loading: null, byTicker: {}, priceOnDate: {} };
@@ -1567,7 +1568,8 @@ function applyTesouroTitles(payload) {
   for (const r of payload.titulos) {
     const ticker = tesouroTickerFor(r.tipo, r.vencimento);
     if (!ticker || byTicker[ticker] || !(r.puVenda > 0 || r.puCompra > 0)) continue;
-    const price = r.puVenda > 0 ? r.puVenda : r.puCompra;
+    const price = r.puCompra > 0 ? r.puCompra : r.puVenda; // marcação a mercado
+    // Variação do dia pelo PU de resgate (o único com valor do dia anterior); a razão é praticamente igual
     const changePct = r.puVendaAnterior > 0 && r.puVenda > 0 ? Number(((r.puVenda / r.puVendaAnterior - 1) * 100).toFixed(2)) : 0;
     byTicker[ticker] = { ...r, ticker, price, changePct, dataBase: payload.dataBase };
   }
@@ -3428,8 +3430,16 @@ function renderSummaryAndPositions() {
   const totalProfit = totalCurrent - totalInvested;
   const totalVarPct = totalInvested > 0 ? (totalProfit / totalInvested) * 100 : 0;
 
+  // Proventos a receber: já garantidos (Data Com passou) e ainda não pagos. Entram no patrimônio
+  // como fazem as corretoras; JSCP líquido do IR retido na fonte (17,5%).
+  const receivedDivs = getReceivedDividends();
+  const receivableTotal = receivedDivs.upcoming
+    .filter((ev) => ev.confirmed)
+    .reduce((acc, ev) => acc + ev.amountBRL * (/JSCP|JCP|juros sobre/i.test(ev.kind || "") ? 0.825 : 1), 0);
+  const patrimonioTotal = totalCurrent + receivableTotal;
+
   document.getElementById("home-assets-count").textContent = `${enriched.length} ${enriched.length === 1 ? "ativo" : "ativos"}`;
-  document.getElementById("home-total-value").textContent = fmtBRL(totalCurrent);
+  document.getElementById("home-total-value").textContent = fmtBRL(patrimonioTotal);
   const homeVarEl = document.getElementById("home-variation");
   homeVarEl.textContent = `${totalVarPct.toFixed(2).replace(".", ",")}% ${totalVarPct >= 0 ? "↗" : "↘"}`;
   homeVarEl.className = totalVarPct >= 0 ? "var-up" : "var-down";
@@ -3441,8 +3451,13 @@ function renderSummaryAndPositions() {
   };
 
   // Slide 1: Patrimônio total + Valor investido
-  document.getElementById("kpi-patrimonio").textContent = fmtBRL(totalCurrent);
+  document.getElementById("kpi-patrimonio").textContent = fmtBRL(patrimonioTotal);
   document.getElementById("kpi-aplicado").textContent = fmtBRL(totalInvested);
+  const patProvEl = document.getElementById("kpi-patrimonio-prov");
+  if (patProvEl) {
+    patProvEl.style.display = receivableTotal < 0.005 ? "none" : "";
+    patProvEl.innerHTML = `Inclui <span class="sensitive-val">${fmtBRL(receivableTotal)}</span> de proventos a receber`;
+  }
   const patPillEl = document.getElementById("kpi-patrimonio-pill");
   if (patPillEl) {
     patPillEl.textContent = `${fmtPct(totalVarPct)} ${totalVarPct >= 0 ? "▲" : "▼"}`;
@@ -3451,7 +3466,6 @@ function renderSummaryAndPositions() {
 
   // Slide 2: Lucro total + Ganho de Capital + Dividendos recebidos
   // Proventos realmente pagos (agenda × quantidade que você tinha na Data Com)
-  const receivedDivs = getReceivedDividends();
   const history = getPortfolioHistorySummary();
   const dividendsReceivedTotal = receivedDivs.total;
   // Ganho de capital = valorização das posições abertas (desde a compra) + resultado das vendas
@@ -6214,7 +6228,12 @@ document.addEventListener("visibilitychange", () => {
 });
 // (a atualização automática a cada 15 min fica em scheduleNextQuotesRefresh)
 
+// Versão do app.js em uso (mostrada no fim do Menu) — trocar junto com o CACHE_NAME do sw.js
+const APP_VERSION = "v32 · Tesouro a mercado";
+
 async function bootApp() {
+  const versionEl = document.getElementById("app-version-label");
+  if (versionEl) versionEl.textContent = `Versão ${APP_VERSION}`;
   loadInsightsPreferences();
   initEventListeners();
   initInsightsEngine();
