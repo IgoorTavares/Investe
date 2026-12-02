@@ -1577,7 +1577,7 @@ function applyTesouroTitles(payload) {
   // era avaliada pelo preço pago. Se só existe a versão com Juros Semestrais daquele ano, é esse título.
   for (const r of Object.values(byTicker)) {
     const legacy = r.ticker.replace(/^(IPCA\+|IGPM\+|PREFIXADO)JS/, "$1");
-    if (legacy !== r.ticker && !byTicker[legacy]) byTicker[legacy] = { ...r, ticker: legacy, alias: true };
+    if (legacy !== r.ticker && !byTicker[legacy]) byTicker[legacy] = { ...r, ticker: legacy, alias: true, official: r.ticker };
   }
   tesouroState.byTicker = byTicker;
   tesouroState.dataBase = payload.dataBase;
@@ -2198,6 +2198,114 @@ async function deleteTransactionById(txId) {
   } else {
     showToast("Lançamento removido");
   }
+}
+
+/* CORREÇÃO DE LANÇAMENTOS DO TESOURO
+   O catálogo antigo tinha "IPCA+2037" com preço fictício de ~R$ 1.520 por título. Quem lançou por ele
+   ficou com "1 título a R$ 1.500", quando na verdade comprou ~0,35 título de ~R$ 4.300. Com a cotação
+   oficial, a posição passava a valer 1 título inteiro. A correção mantém o valor investido e recalcula
+   a quantidade pelo preço oficial do dia da compra, já no código oficial do título. */
+function tesouroOfficialTicker(ticker) {
+  const t = String(ticker || "").toUpperCase();
+  const row = tesouroState.byTicker[t];
+  return row?.official || t;
+}
+
+function findSuspectTesouroTxs() {
+  return state.transactions.filter((tx) => {
+    if (!isTesouroTicker(tx.ticker) || tx.op === "venda") return false;
+    const pu = state.liveQuotes[tesouroOfficialTicker(tx.ticker)]?.price;
+    const price = Number(tx.price) || 0;
+    // Preço por título menor que metade do PU oficial: a quantidade foi lançada como "1 = valor investido"
+    return pu > 0 && price > 0 && price < pu * 0.5;
+  });
+}
+
+function renderTesouroFixCard() {
+  const card = document.getElementById("tesouro-fix-card");
+  if (!card) return;
+  const suspects = findSuspectTesouroTxs();
+  if (!suspects.length) {
+    card.style.display = "none";
+    card.innerHTML = "";
+    return;
+  }
+  const total = suspects.reduce((a, tx) => a + (Number(tx.qty) || 0) * (Number(tx.price) || 0), 0);
+  const names = [...new Set(suspects.map((tx) => getAssetInfo(tesouroOfficialTicker(tx.ticker)).name || tx.ticker))];
+  card.style.display = "";
+  card.innerHTML = `
+    <div style="display:flex; flex-direction:column; gap:10px;">
+      <div style="display:flex; gap:10px; align-items:flex-start;">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--amber-line)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="flex-shrink:0; margin-top:1px;"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"></path><line x1="12" y1="9" x2="12" y2="13"></line><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+        <div style="display:flex; flex-direction:column; gap:4px;">
+          <h4 style="margin:0; font-size:14px;">Quantidade do Tesouro a corrigir</h4>
+          <span style="font-size:13px; color:var(--text-muted); line-height:1.45;">
+            ${escapeHtml(names.join(", "))}: o lançamento de <span class="sensitive-val">${fmtBRL(total)}</span> foi feito como se 1 título valesse esse valor.
+            Um título custa cerca de <span class="sensitive-val">${fmtBRL(state.liveQuotes[tesouroOfficialTicker(suspects[0].ticker)]?.price || 0)}</span>, então a posição aparece maior do que é.
+            A correção mantém o valor investido e calcula a quantidade real pelo preço oficial do Tesouro no dia da compra.
+          </span>
+        </div>
+      </div>
+      <button type="button" id="btn-fix-tesouro" class="btn-primary-full">Corrigir quantidade</button>
+    </div>`;
+  document.getElementById("btn-fix-tesouro").addEventListener("click", fixSuspectTesouroTxs);
+}
+
+async function fixSuspectTesouroTxs() {
+  const btn = document.getElementById("btn-fix-tesouro");
+  const suspects = findSuspectTesouroTxs();
+  if (!suspects.length) return;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Buscando o preço do dia da compra…";
+  }
+  const plans = [];
+  for (const tx of suspects) {
+    const official = tesouroOfficialTicker(tx.ticker);
+    let pu = null;
+    try {
+      pu = (await fetchTesouroPriceOnDate(official, tx.date))?.price || null;
+    } catch (e) {
+      pu = null;
+    }
+    if (!(pu > 0)) {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Corrigir quantidade";
+      }
+      showToast(`Não achei o preço oficial de ${fmtShortDateBR(tx.date)}. Tente de novo em instantes.`);
+      return;
+    }
+    const invested = (Number(tx.qty) || 0) * (Number(tx.price) || 0);
+    // Tesouro vende em frações de 0,01 título; o preço é recalculado para o valor investido não mudar
+    const qty = Math.max(0.01, Math.round((invested / pu) * 100) / 100);
+    plans.push({ tx, official, qty, price: Number((invested / qty).toFixed(6)) });
+  }
+
+  const lines = plans.map((p) => `• ${p.official}: ${fmtQty(p.tx.qty)} → ${fmtQty(p.qty)} título(s), ${fmtBRL(p.qty * p.price)} investidos`).join("\n");
+  if (!window.confirm(`Corrigir ${plans.length === 1 ? "este lançamento" : "estes lançamentos"}?\n\n${lines}\n\nSe a quantidade da sua corretora for diferente, depois é só excluir e lançar de novo.`)) {
+    renderTesouroFixCard();
+    return;
+  }
+
+  const uid = state.user?.uid;
+  const pid = state.activePortfolioId;
+  for (const { tx, official, qty, price } of plans) {
+    const { id, localOnly, createdAt, createdAtMs, ...rest } = tx;
+    await saveTransaction({ ...rest, ticker: official, type: "Tesouro Direto", qty, price });
+    state.transactions = state.transactions.filter((t) => t.id !== id);
+    safeLocalSet(getStorageKey(`tx_${pid}`), JSON.stringify(state.transactions));
+    if (!localOnly && firebaseReady && db && uid) {
+      try {
+        await deleteDoc(doc(db, "users", uid, "portfolios", pid, "transactions", id));
+      } catch (e) {
+        console.error("Erro ao remover o lançamento antigo do Tesouro:", e);
+        showToast("O lançamento antigo não saiu da nuvem; exclua-o em Lançamentos");
+      }
+    }
+  }
+  scheduleRenderAll();
+  showToast("Tesouro corrigido");
 }
 
 function switchActiveView(viewId) {
@@ -3462,6 +3570,7 @@ function renderSummaryAndPositions() {
   };
 
   // Slide 1: Patrimônio total + Valor investido
+  renderTesouroFixCard();
   document.getElementById("kpi-patrimonio").textContent = fmtBRL(patrimonioTotal);
   document.getElementById("kpi-aplicado").textContent = fmtBRL(totalInvested);
   const patProvEl = document.getElementById("kpi-patrimonio-prov");
@@ -6135,6 +6244,20 @@ function initEventListeners() {
       }
     }
 
+    // Tesouro: preço por título muito abaixo do oficial = quantidade lançada como "1 = valor investido"
+    if (isTesouroTicker(ticker)) {
+      const pu = state.liveQuotes[tesouroOfficialTicker(ticker)]?.price;
+      if (pu > 0 && price < pu * 0.5) {
+        const suggested = Math.round(((qty * price) / pu) * 100) / 100;
+        const ok = window.confirm(
+          `No Tesouro, a quantidade é em títulos, não em reais. Um título de ${ticker} custa cerca de ${fmtBRL(pu)}.\n\n` +
+          `Para ${fmtBRL(qty * price)} investidos, a quantidade fica perto de ${fmtQty(suggested)} título(s). ` +
+          `Confira na sua corretora.\n\nSalvar mesmo assim com ${fmtQty(qty)} a ${fmtBRL(price)}?`
+        );
+        if (!ok) return;
+      }
+    }
+
     const tx = { op: state.operationType, type, ticker, date, qty, price, costs };
     // Ativos em dólar guardam o câmbio do momento para o custo em R$ ficar fiel
     if (isUsdType(type)) tx.fxRate = state.dollar.price;
@@ -6240,7 +6363,7 @@ document.addEventListener("visibilitychange", () => {
 // (a atualização automática a cada 15 min fica em scheduleNextQuotesRefresh)
 
 // Versão do app.js em uso (mostrada no fim do Menu) — trocar junto com o CACHE_NAME do sw.js
-const APP_VERSION = "v33 · Tesouro a mercado";
+const APP_VERSION = "v34 · correção do Tesouro";
 
 async function bootApp() {
   const versionEl = document.getElementById("app-version-label");
