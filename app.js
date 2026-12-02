@@ -1573,6 +1573,12 @@ function applyTesouroTitles(payload) {
     const changePct = r.puVendaAnterior > 0 && r.puVenda > 0 ? Number(((r.puVenda / r.puVendaAnterior - 1) * 100).toFixed(2)) : 0;
     byTicker[ticker] = { ...r, ticker, price, changePct, dataBase: payload.dataBase };
   }
+  // Tickers antigos sem "JS" (ex.: "IPCA+2037", do catálogo antigo) ficavam sem cotação e a posição
+  // era avaliada pelo preço pago. Se só existe a versão com Juros Semestrais daquele ano, é esse título.
+  for (const r of Object.values(byTicker)) {
+    const legacy = r.ticker.replace(/^(IPCA\+|IGPM\+|PREFIXADO)JS/, "$1");
+    if (legacy !== r.ticker && !byTicker[legacy]) byTicker[legacy] = { ...r, ticker: legacy, alias: true };
+  }
   tesouroState.byTicker = byTicker;
   tesouroState.dataBase = payload.dataBase;
 
@@ -1585,6 +1591,11 @@ function applyTesouroTitles(payload) {
   }
   for (const r of Object.values(byTicker)) {
     let entry = ASSET_CATALOG.find((a) => a.ticker === r.ticker);
+    if (!entry && r.alias) {
+      // Apelido sem item no catálogo: só a cotação, para não duplicar o título nas listas
+      state.liveQuotes[r.ticker] = { price: r.price, changePct: r.changePct };
+      continue;
+    }
     if (!entry) {
       entry = {
         ticker: r.ticker, type: "Tesouro Direto", marketCapB: null, pl: null, dy: 0, pvp: null, roe: null,
@@ -1598,7 +1609,7 @@ function applyTesouroTitles(payload) {
     entry.sector = tesouroSectorFor(r.tipo);
     entry.price = r.price;
     entry.changePct = r.changePct;
-    entry.tesouroInactive = false;
+    entry.tesouroInactive = !!r.alias; // apelido antigo: tem cotação, mas sai das listas (o oficial já aparece)
     entry.tesouro = {
       tipo: r.tipo, vencimento: r.vencimento, taxaCompra: r.taxaCompra, taxaVenda: r.taxaVenda,
       puCompra: r.puCompra, puVenda: r.puVenda, dataBase: payload.dataBase
@@ -6229,7 +6240,7 @@ document.addEventListener("visibilitychange", () => {
 // (a atualização automática a cada 15 min fica em scheduleNextQuotesRefresh)
 
 // Versão do app.js em uso (mostrada no fim do Menu) — trocar junto com o CACHE_NAME do sw.js
-const APP_VERSION = "v32 · Tesouro a mercado";
+const APP_VERSION = "v33 · Tesouro a mercado";
 
 async function bootApp() {
   const versionEl = document.getElementById("app-version-label");
