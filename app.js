@@ -746,10 +746,110 @@ function getGreeting() {
   return "Boa noite";
 }
 
+/* LISTA COMPLETA DA B3 (brapi grátis, ~2.300 ativos)
+   Antes a busca e o "Adicionar ativo" só conheciam os ~40 ativos do catálogo (ex.: PSSA3 não aparecia).
+   A lista é baixada uma vez e guardada por 7 dias; serve para buscar, sugerir e saber o tipo do ativo. */
+const B3_LIST_CACHE_KEY = "investe_b3_list_v1";
+const B3_LIST_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const b3List = { items: [], byTicker: new Map(), at: 0, loading: null };
+
+function prettifyB3Name(raw) {
+  const cleaned = String(raw || "")
+    .replace(/\s*-?\s*RESPONSABILIDADE LIMITADA\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  const keepUpper = new Set(["S.A.", "SA", "FII", "FI", "ETF", "BDR", "ON", "PN", "II", "III", "IV", "S&P", "IE"]);
+  return cleaned
+    .toLowerCase()
+    .split(" ")
+    .map((w) => (keepUpper.has(w.toUpperCase()) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1)))
+    .join(" ");
+}
+
+function b3TypeFor(row) {
+  if (row.type === "bdr") return "BDRs";
+  if (row.type === "fund") {
+    const n = String(row.name || "").toUpperCase();
+    if (/(ÍNDICE|INDICE|ETF|ISHARES)/.test(n) && !/IMOBILI/.test(n)) return "ETFs";
+    return "FIIs"; // FIIs, Fiagro e FI-Infra
+  }
+  return "Ações";
+}
+
+function applyB3List(items) {
+  b3List.items = items;
+  b3List.byTicker = new Map(items.map((i) => [i.ticker, i]));
+}
+
+(function hydrateB3List() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(B3_LIST_CACHE_KEY) || "null");
+    if (saved && Array.isArray(saved.items) && saved.items.length) {
+      applyB3List(saved.items);
+      b3List.at = saved.at || 0;
+    }
+  } catch (e) {}
+})();
+
+function ensureB3TickerList() {
+  if (b3List.items.length && Date.now() - b3List.at < B3_LIST_TTL_MS) return Promise.resolve(true);
+  if (b3List.loading) return b3List.loading;
+  b3List.loading = (async () => {
+    const rows = [];
+    for (let page = 1; page <= 3; page++) {
+      const data = await brapiFetch("/quote/list", { limit: "2000", page: String(page) }, 20000);
+      if (!Array.isArray(data?.stocks)) break;
+      rows.push(...data.stocks);
+      if (!data.hasNextPage) break;
+    }
+    // Sem o mercado fracionário (PSSA3F) — o ticker normal já cobre
+    const items = rows
+      .filter((r) => r && /^[A-Z0-9]{4,7}$/.test(r.stock || "") && !/F$/.test(r.stock))
+      .map((r) => ({ ticker: r.stock, name: prettifyB3Name(r.name || r.stock), type: b3TypeFor(r) }));
+    if (!items.length) return false;
+    applyB3List(items);
+    b3List.at = Date.now();
+    safeLocalSet(B3_LIST_CACHE_KEY, JSON.stringify({ at: b3List.at, items }));
+    return true;
+  })().finally(() => {
+    b3List.loading = null;
+  });
+  return b3List.loading;
+}
+
+// Catálogo + lista da B3, sem repetir, para busca e sugestões
+function searchAssets(query, { type = null, limit = 50 } = {}) {
+  const q = String(query || "").trim().toUpperCase();
+  const seen = new Set();
+  const out = [];
+  const consider = (a) => {
+    if (seen.has(a.ticker) || a.tesouroInactive) return;
+    if (type && a.type !== type) return;
+    if (q && !a.ticker.includes(q) && !String(a.name || "").toUpperCase().includes(q)) return;
+    seen.add(a.ticker);
+    out.push(a);
+  };
+  // Ticker exato primeiro, depois os que começam com o texto, depois o resto
+  const all = [...ASSET_CATALOG, ...b3List.items];
+  all.filter((a) => a.ticker === q).forEach(consider);
+  all.filter((a) => a.ticker.startsWith(q)).forEach(consider);
+  all.forEach(consider);
+  return out.slice(0, limit);
+}
+
 function getAssetInfo(ticker) {
   const t = (ticker || "").toUpperCase();
   const found = ASSET_CATALOG.find((a) => a.ticker === t);
   if (found) return found;
+  const listed = b3List.byTicker.get(t);
+  if (listed) {
+    return {
+      ticker: t, name: listed.name, type: listed.type, sector: "—",
+      price: null, changePct: 0, pl: null, dy: 0, pvp: null, roe: null,
+      color: "#23262f", badge: t.replace(/\d+$/, "").slice(0, 4),
+      returns: { "1M": null, "3M": null, "1A": null, "2A": null, "5A": null, "10A": null }
+    };
+  }
   // Ativo da lista ampliada dos rankings: tipo certo e dados reais, se já carregados
   let extraType = null;
   try {
@@ -3116,7 +3216,9 @@ function getRealFundamentals(ticker, type) {
         const f = j?.results?.[symbol];
         if (f && f.price > 0) {
           rankingData.byTicker[ticker] = { at: Date.now(), data: f }; // aproveita nos rankings
-          return { results: [{ priceEarnings: f.pl, defaultKeyStatistics: { priceToBook: f.pvp, dividendYield: f.dy != null ? f.dy / 100 : null }, financialData: { returnOnEquity: f.roe != null ? f.roe / 100 : null } }] };
+          // P/L incoerente do Yahoo (ex.: PSSA3 = 0,00): recalcula pela empresa inteira (valor de mercado ÷ lucro)
+          const pl = f.pl >= 1 ? f.pl : f.marketCap > 0 && f.netProfit > 0 ? f.marketCap / f.netProfit : null;
+          return { results: [{ priceEarnings: pl, defaultKeyStatistics: { priceToBook: f.pvp, dividendYield: f.dy != null ? f.dy / 100 : null }, financialData: { returnOnEquity: f.roe != null ? f.roe / 100 : null } }] };
         }
         return null;
       })
@@ -4340,9 +4442,14 @@ function renderSearchResults(query) {
   const container = document.getElementById("global-search-results");
   if (!container) return;
   const q = query.trim().toUpperCase();
-  const filtered = ASSET_CATALOG.filter(
-    (a) => !a.tesouroInactive && (!q || a.ticker.includes(q) || a.name.toUpperCase().includes(q))
-  );
+  // Sem texto: o catálogo; com texto: catálogo + todos os ativos da B3
+  const filtered = q ? searchAssets(q, { limit: 40 }) : ASSET_CATALOG.filter((a) => !a.tesouroInactive);
+  if (q && !b3List.items.length) {
+    ensureB3TickerList().then((ok) => {
+      const inp = document.getElementById("global-search-input");
+      if (ok && inp && inp.value.trim().toUpperCase() === q) renderSearchResults(inp.value);
+    });
+  }
   if (filtered.length === 0) {
     container.innerHTML = `<p class="empty-state">Nenhum ativo encontrado para "${escapeHtml(query.trim())}".</p>`;
     return;
@@ -4357,8 +4464,12 @@ function renderSearchResults(query) {
           <span>${escapeHtml(a.name)} • ${escapeHtml(a.type)}</span>
         </div>
         <div class="pos-right">
-          <strong>${fmtAssetPrice(quote.price, a.type)}</strong>
-          <span class="${quote.changePct >= 0 ? "var-up" : "var-down"}">${fmtPct(quote.changePct)}</span>
+          ${
+            quote.price > 0
+              ? `<strong>${fmtAssetPrice(quote.price, a.type)}</strong>
+          <span class="${quote.changePct >= 0 ? "var-up" : "var-down"}">${fmtPct(quote.changePct)}</span>`
+              : `<span class="muted-sub">Ver cotação</span>`
+          }
         </div>
       </div>`;
     })
@@ -4964,8 +5075,8 @@ function enrichAssetRankingMetrics(baseAsset) {
       asset.revGrowth5y = num(f.revGrowth);
       // Dado incoerente do Yahoo (ex.: P/L 0,00 com LPA gigante) não entra em P/L nem em Graham
       if (asset.pl !== null && asset.pl < 1) {
-        asset.pl = null;
-        asset.lpa = null;
+        asset.pl = f.marketCap > 0 && f.netProfit > 0 ? f.marketCap / f.netProfit : null;
+        asset.lpa = null; // Graham passa a usar preço ÷ P/L
       }
       // Units (ex.: BPAC11 = 1 ON + 2 PN): o Yahoo divide lucro e patrimônio por ação, não por unit.
       // Pela empresa inteira não tem erro: P/L = valor de mercado ÷ lucro; P/VP = valor de mercado ÷ patrimônio.
@@ -5880,13 +5991,9 @@ function initEventListeners() {
 
   tickerInput.addEventListener("input", () => {
     const q = tickerInput.value.trim().toUpperCase();
-    const assetType = document.getElementById("asset-type").value;
-    const matches = ASSET_CATALOG.filter(
-      (a) =>
-        !a.tesouroInactive &&
-        (!q || a.ticker.includes(q) || a.name.toUpperCase().includes(q)) &&
-        (!assetType || a.type === assetType || q.length > 0)
-    ).slice(0, 6);
+    // Catálogo + lista completa da B3 (a lista chega em segundo plano na primeira vez)
+    if (!b3List.items.length) ensureB3TickerList().then((ok) => ok && tickerInput.value.trim() && tickerInput.dispatchEvent(new Event("input")));
+    const matches = q ? searchAssets(q, { limit: 6 }) : [];
 
     if (matches.length === 0 || !q) {
       suggestionsBox.classList.add("hidden");
@@ -5919,8 +6026,9 @@ function initEventListeners() {
 
   tickerInput.addEventListener("blur", () => {
     setTimeout(() => suggestionsBox.classList.add("hidden"), 180);
-    // Se o ticker é conhecido, ajusta o tipo automaticamente
-    const known = ASSET_CATALOG.find((a) => a.ticker === tickerInput.value.trim().toUpperCase());
+    // Se o ticker é conhecido (catálogo ou lista da B3), ajusta o tipo automaticamente
+    const typed = tickerInput.value.trim().toUpperCase();
+    const known = ASSET_CATALOG.find((a) => a.ticker === typed) || b3List.byTicker.get(typed);
     if (known && document.querySelector(`#asset-type option[value="${CSS.escape(known.type)}"]`)) {
       document.getElementById("asset-type").value = known.type;
       syncAssetModalCurrencyLabels();
@@ -6085,6 +6193,7 @@ async function bootApp() {
   initEventListeners();
   initInsightsEngine();
   hydrateQuotesSnapshot(); // abre com a última atualização real (antes: preços fixos do catálogo)
+  setTimeout(() => ensureB3TickerList(), 4000); // lista completa da B3 para busca (1x por semana)
   hydrateCachedSessionInstant();
   renderQuotesUpdatedLabel();
   renderNewsAndSearch();
